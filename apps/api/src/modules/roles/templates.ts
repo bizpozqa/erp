@@ -1,0 +1,41 @@
+/**
+ * Starting role templates copied into every new company. They are examples only: companies
+ * can rename, change or delete them, and create any number of custom roles.
+ */
+import { P } from '@biz/shared';
+
+const allCore = Object.values(P).flatMap((g) => Object.values(g)) as string[];
+
+export const ROLE_TEMPLATES: { name: string; description: string; permissions: string[] }[] = [
+  {
+    name: 'Administrator',
+    description: 'Full access to company administration.',
+    permissions: [...allCore, 'pos.module.view', 'inventory.module.view', 'accounting.module.view'],
+  },
+  {
+    name: 'Manager',
+    description: 'Runs day-to-day operations across branches.',
+    permissions: [
+      P.dashboard.view, P.company.view, P.branches.view, P.branches.edit, P.branches.export,
+      P.users.view, P.users.create, P.users.edit, P.users.assignBranches, P.users.resetPassword, P.users.export,
+      P.roles.view, P.modules.view, P.settingsGeneral.view, P.settingsLocalization.view, P.subscription.view,
+      P.audit.view, P.loginHistory.view, 'pos.module.view', 'inventory.module.view', 'accounting.module.view',
+    ],
+  },
+  {
+    name: 'Branch Manager',
+    description: 'Manages the branches assigned to them and their staff.',
+    permissions: [
+      P.dashboard.view, P.branches.view, P.branches.edit, P.users.view, P.users.create, P.users.edit,
+      P.users.assignBranches, P.users.resetPassword, P.loginHistory.view, 'pos.module.view', 'inventory.module.view',
+    ],
+  },
+  {
+    name: 'Supervisor',
+    description: 'Oversees staff in a branch.',
+    permissions: [P.dashboard.view, P.branches.view, P.users.view, 'pos.module.view', 'inventory.module.view'],
+  },
+  { name: 'Cashier', description: 'Counter billing staff.', permissions: [P.dashboard.view, 'pos.module.view'] },
+  { name: 'Accountant', description: 'Finance and accounts staff.', permissions: [P.dashboard.view, P.company.view, P.subscription.view, 'accounting.module.view'] },
+  { name: 'Inventory Staff', description: 'Stock and warehouse staff.', permissions: [P.dashboard.view, 'inventory.module.view'] },
+];

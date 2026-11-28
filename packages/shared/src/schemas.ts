@@ -1,0 +1,182 @@
+/**
+ * Request validation schemas, shared by API (authoritative) and web forms (convenience).
+ * Note: none of these accept tenant_id. The tenant always comes from the server session.
+ */
+import { z } from 'zod';
+import { BILLING_CYCLES, BRANCH_STATUSES, PLAN_STATUSES, SUBSCRIPTION_STATUSES, TENANT_STATUSES } from './constants';
+
+const optionalText = (max = 255) =>
+  z.string().trim().max(max).optional().nullable().transform((v) => (v === '' ? null : v));
+const code = z.string().trim().min(2).max(32).regex(/^[A-Za-z0-9_-]+$/, 'Letters, numbers, - and _ only');
+const dateStr = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD');
+
+export const paginationQuery = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(20),
+  search: z.string().trim().max(100).optional(),
+  status: z.string().trim().max(32).optional(),
+});
+
+export const passwordSchema = z
+  .string()
+  .min(8, 'At least 8 characters')
+  .max(128);
+
+export const loginSchema = z.object({
+  companyCode: code,
+  identifier: z.string().trim().min(1).max(255),
+  password: z.string().min(1).max(128),
+});
+export const platformLoginSchema = z.object({
+  email: z.string().trim().toLowerCase().email(),
+  password: z.string().min(1).max(128),
+});
+export const changePasswordSchema = z.object({
+  currentPassword: z.string().min(1),
+  newPassword: passwordSchema,
+});
+export const forgotPasswordSchema = z.object({
+  companyCode: code.optional(),
+  email: z.string().trim().toLowerCase().email(),
+});
+export const resetPasswordSchema = z.object({
+  token: z.string().min(20).max(200),
+  newPassword: passwordSchema,
+});
+
+export const companyProfileSchema = z.object({
+  name: z.string().trim().min(2).max(150),
+  contactPerson: optionalText(150),
+  phone: optionalText(40),
+  email: z.string().trim().toLowerCase().email().optional().nullable().or(z.literal('').transform(() => null)),
+  address: optionalText(500),
+  country: optionalText(80),
+  currency: z.string().trim().length(3).toUpperCase(),
+  timezone: z.string().trim().min(1).max(64),
+  notes: optionalText(2000),
+});
+
+export const createTenantSchema = companyProfileSchema.extend({
+  code,
+  planId: z.string().uuid(),
+  subscriptionStatus: z.enum(['trial', 'active']).default('trial'),
+  billingCycle: z.enum(BILLING_CYCLES).default('monthly'),
+  owner: z.object({
+    fullName: z.string().trim().min(2).max(150),
+    username: z.string().trim().toLowerCase().min(3).max(50).regex(/^[a-z0-9._-]+$/),
+    email: z.string().trim().toLowerCase().email(),
+    password: passwordSchema,
+  }),
+});
+
+export const tenantStatusSchema = z.object({
+  status: z.enum(TENANT_STATUSES),
+  reason: optionalText(500),
+});
+
+export const branchSchema = z.object({
+  name: z.string().trim().min(2).max(150),
+  code,
+  address: optionalText(500),
+  phone: optionalText(40),
+  email: z.string().trim().toLowerCase().email().optional().nullable().or(z.literal('').transform(() => null)),
+  managerUserId: z.string().uuid().optional().nullable().or(z.literal('').transform(() => null)),
+  status: z.enum(BRANCH_STATUSES).default('active'),
+  openingDate: dateStr.optional().nullable().or(z.literal('').transform(() => null)),
+  timezone: optionalText(64),
+  notes: optionalText(2000),
+});
+
+export const userCreateSchema = z.object({
+  fullName: z.string().trim().min(2).max(150),
+  username: z.string().trim().toLowerCase().min(3).max(50).regex(/^[a-z0-9._-]+$/, 'Lowercase letters, numbers, . _ -'),
+  email: z.string().trim().toLowerCase().email(),
+  phone: optionalText(40),
+  password: passwordSchema,
+  roleIds: z.array(z.string().uuid()).default([]),
+  allBranches: z.boolean().default(false),
+  branchIds: z.array(z.string().uuid()).default([]),
+  status: z.enum(['active', 'inactive']).default('active'),
+});
+// Explicit (no defaults): an omitted field must mean "leave unchanged", never "reset".
+export const userUpdateSchema = z.object({
+  fullName: z.string().trim().min(2).max(150).optional(),
+  username: z.string().trim().toLowerCase().min(3).max(50).regex(/^[a-z0-9._-]+$/, 'Lowercase letters, numbers, . _ -').optional(),
+  email: z.string().trim().toLowerCase().email().optional(),
+  phone: optionalText(40),
+  roleIds: z.array(z.string().uuid()).optional(),
+  allBranches: z.boolean().optional(),
+  branchIds: z.array(z.string().uuid()).optional(),
+  status: z.enum(['active', 'inactive']).optional(),
+});
+export const userStatusSchema = z.object({ status: z.enum(['active', 'inactive']) });
+export const adminResetPasswordSchema = z.object({ newPassword: passwordSchema });
+
+export const roleSchema = z.object({
+  name: z.string().trim().min(2).max(80),
+  description: optionalText(500),
+  permissions: z.array(z.string().max(120)).default([]),
+});
+
+export const planSchema = z.object({
+  name: z.string().trim().min(2).max(100),
+  code,
+  description: optionalText(1000),
+  monthlyPrice: z.coerce.number().min(0).max(1_000_000),
+  annualPrice: z.coerce.number().min(0).max(10_000_000),
+  maxBranches: z.coerce.number().int().min(1).max(10_000),
+  maxUsers: z.coerce.number().int().min(1).max(100_000),
+  trialDays: z.coerce.number().int().min(0).max(365),
+  durationMonths: z.coerce.number().int().min(1).max(120),
+  status: z.enum(PLAN_STATUSES).default('active'),
+  moduleKeys: z.array(z.string().max(64)).default([]),
+});
+
+export const subscriptionUpdateSchema = z.object({
+  planId: z.string().uuid(),
+  status: z.enum(SUBSCRIPTION_STATUSES),
+  billingCycle: z.enum(BILLING_CYCLES),
+  currentPeriodEnd: dateStr,
+  notes: optionalText(1000),
+});
+
+export const generalSettingsSchema = z.object({
+  dateFormat: z.enum(['DD/MM/YYYY', 'MM/DD/YYYY', 'YYYY-MM-DD']),
+  timeFormat: z.enum(['12h', '24h']),
+  weekStart: z.enum(['sunday', 'monday', 'saturday']),
+  defaultPageSize: z.coerce.number().int().min(10).max(100),
+});
+export const localizationSettingsSchema = z.object({
+  language: z.string().min(2).max(10),
+  currency: z.string().trim().length(3).toUpperCase(),
+  timezone: z.string().min(1).max(64),
+  numberFormat: z.enum(['1,234.56', '1.234,56', '1 234,56', '1,23,456.78']),
+  country: optionalText(80),
+});
+export const securitySettingsSchema = z.object({
+  passwordMinLength: z.coerce.number().int().min(8).max(64),
+  passwordRequireMixed: z.boolean(),
+  sessionTimeoutMinutes: z.coerce.number().int().min(5).max(1440),
+  maxLoginAttempts: z.coerce.number().int().min(3).max(20),
+  lockoutMinutes: z.coerce.number().int().min(1).max(1440),
+});
+
+export const moduleConfigSchema = z.object({
+  enabled: z.boolean(),
+  branchIds: z.array(z.string().uuid()).optional(),
+});
+
+export const notificationSchema = z.object({
+  title: z.string().trim().min(2).max(150),
+  body: z.string().trim().max(2000).default(''),
+  tenantId: z.string().uuid().optional().nullable(),
+});
+
+export const platformSettingsSchema = z.object({
+  platformName: z.string().trim().min(2).max(100),
+  supportEmail: z.string().trim().email(),
+  supportPhone: optionalText(40),
+  defaultTrialDays: z.coerce.number().int().min(0).max(365),
+  allowSelfSignup: z.boolean(),
+  maintenanceMessage: optionalText(500),
+});

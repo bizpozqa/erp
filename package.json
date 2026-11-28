@@ -1,0 +1,18 @@
+{
+  "name": "biz-erp",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Multi-tenant SaaS business management platform: core foundation",
+  "packageManager": "pnpm@9.15.0",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "dev": "pnpm -r --parallel --filter ./apps/* dev",
+    "build": "pnpm --filter @biz/web build && pnpm --filter @biz/api build",
+    "start": "pnpm --filter @biz/api start",
+    "db:migrate": "pnpm --filter @biz/api db:migrate",
+    "db:seed": "pnpm --filter @biz/api db:seed",
+    "db:reset": "pnpm --filter @biz/api db:reset",
+    "test": "pnpm --filter @biz/api test",
+    "typecheck": "pnpm -r typecheck"
+  }
+}
