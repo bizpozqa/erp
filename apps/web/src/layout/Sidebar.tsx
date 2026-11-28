@@ -1,0 +1,83 @@
+/**
+ * Sidebar built from the navigation tree returned by the server, which already contains only
+ * the entries this user may open.
+ */
+import type { NavItem } from '@biz/shared';
+import clsx from 'clsx';
+import { ChevronDown } from 'lucide-react';
+import { useState } from 'react';
+import { NavLink, useLocation } from 'react-router-dom';
+import { Icon } from './icons';
+
+function isActivePath(item: NavItem, path: string): boolean {
+  if (item.path) return item.path === '/' || item.path === '/admin' ? path === item.path : path === item.path || path.startsWith(item.path + '/');
+  return !!item.children?.some((c) => isActivePath(c, path));
+}
+
+function Group({ item, onNavigate }: { item: NavItem; onNavigate: () => void }) {
+  const { pathname } = useLocation();
+  const active = isActivePath(item, pathname);
+  const [open, setOpen] = useState(active);
+  return (
+    <li>
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        className={clsx('flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium', active ? 'text-slate-900' : 'text-slate-600 hover:bg-slate-100')}
+        aria-expanded={open || active}
+      >
+        <Icon name={item.icon} />
+        <span className="flex-1 text-left">{item.label}</span>
+        <ChevronDown className={clsx('h-4 w-4 text-slate-400 transition-transform', (open || active) && 'rotate-180')} />
+      </button>
+      {(open || active) && (
+        <ul className="mb-1 ml-5 mt-0.5 space-y-0.5 border-l border-slate-200 pl-3">
+          {item.children!.map((c) => (
+            <li key={c.key}>
+              <Leaf item={c} onNavigate={onNavigate} nested />
+            </li>
+          ))}
+        </ul>
+      )}
+    </li>
+  );
+}
+
+function Leaf({ item, onNavigate, nested }: { item: NavItem; onNavigate: () => void; nested?: boolean }) {
+  const { pathname } = useLocation();
+  const active = isActivePath(item, pathname) && !(item.path === '/modules' && pathname.startsWith('/modules/configuration')) && !(item.path === '/admin/tenants' && /^\/admin\/tenants\/(new|status)/.test(pathname));
+  return (
+    <NavLink
+      to={item.path!}
+      onClick={onNavigate}
+      className={clsx('flex items-center gap-3 rounded-lg px-3 py-2 text-sm', active ? 'bg-brand-50 font-medium text-brand-700' : 'text-slate-600 hover:bg-slate-100', nested && 'py-1.5')}
+    >
+      {!nested && <Icon name={item.icon} />}
+      {item.label}
+    </NavLink>
+  );
+}
+
+export function Sidebar({ items, header, open, onClose }: { items: NavItem[]; header: React.ReactNode; open: boolean; onClose: () => void }) {
+  return (
+    <>
+      {open && <div className="fixed inset-0 z-30 bg-slate-900/30 lg:hidden" onClick={onClose} />}
+      <aside className={clsx('fixed inset-y-0 left-0 z-40 flex w-64 flex-col border-r border-slate-200 bg-white transition-transform lg:translate-x-0', open ? 'translate-x-0' : '-translate-x-full')}>
+        <div className="flex h-16 shrink-0 items-center border-b border-slate-200 px-4">{header}</div>
+        <nav className="flex-1 overflow-y-auto px-3 py-4" aria-label="Main">
+          <ul className="space-y-0.5">
+            {items.map((item) =>
+              item.children ? (
+                <Group key={item.key} item={item} onNavigate={onClose} />
+              ) : (
+                <li key={item.key}>
+                  <Leaf item={item} onNavigate={onClose} />
+                </li>
+              ),
+            )}
+          </ul>
+        </nav>
+      </aside>
+    </>
+  );
+}

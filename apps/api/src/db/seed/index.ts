@@ -164,7 +164,7 @@ export async function seed() {
   });
 }
 
-if (process.argv[1]?.endsWith('seed/index.ts')) {
+if (/seed(\/index\.ts|\.js)$/.test(process.argv[1] ?? '')) {
   seed()
     .then(() => {
       console.log('Demo data created. Platform admin: admin@bizerp.local / Admin@12345. Company users: password Demo@12345.');

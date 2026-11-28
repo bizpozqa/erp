@@ -1,0 +1,64 @@
+/** Company dashboard: placeholder widgets backed by real counts for the user's scope. */
+import { useQuery } from '@tanstack/react-query';
+import { Boxes, Building2, CreditCard, Users } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Card, EmptyState, ErrorState, PageHeader, Skeleton, StatCard, StatusBadge } from '../../components/ui';
+import { api } from '../../lib/api';
+import { useTenantMe } from '../../lib/auth';
+import { fmtDateTime } from '../../lib/format';
+import { BarChart } from './BarChart';
+
+export function DashboardPage() {
+  const me = useTenantMe();
+  const { data, isLoading, error, refetch } = useQuery({ queryKey: ['dashboard', me.activeBranchId], queryFn: () => api.get('/api/dashboard') });
+  if (error) return <ErrorState error={error} onRetry={refetch} />;
+  const c = data?.cards;
+  const branch = me.branches.find((b) => b.id === me.activeBranchId);
+  return (
+    <div>
+      <PageHeader title={`Welcome, ${me.user.fullName.split(' ')[0]}`} description={`${me.tenant.name}${branch ? ` · ${branch.name}` : ''}`} />
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        {isLoading ? (
+          Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-28 w-full rounded-xl" />)
+        ) : (
+          <>
+            <StatCard label={me.allBranches ? 'Total branches' : 'Your branches'} value={c.totalBranches} hint={`${c.activeBranches} active`} icon={<Building2 className="h-5 w-5" />} />
+            <StatCard label={me.allBranches ? 'Total users' : 'Users in your branches'} value={c.totalUsers} hint={`${c.activeUsers} active`} icon={<Users className="h-5 w-5" />} />
+            <StatCard label="Active modules" value={c.activeModules} hint="Including the core platform" icon={<Boxes className="h-5 w-5" />} />
+            <StatCard label="Subscription" value={<StatusBadge status={c.subscriptionStatus} />} hint={<Link to="/subscription/plan" className="text-brand-600 hover:underline">View plan</Link>} icon={<CreditCard className="h-5 w-5" />} />
+          </>
+        )}
+      </div>
+
+      <div className="mt-5 grid grid-cols-1 gap-4 lg:grid-cols-3">
+        <Card title="Sign-ins, last 14 days" className="lg:col-span-2">
+          {isLoading ? <Skeleton className="h-48 w-full" /> : data.loginsByDay ? <BarChart data={data.loginsByDay} /> : <EmptyState title="Chart hidden" description="You need login history access to see this chart." />}
+        </Card>
+        <Card title="Recent activity" padded={false}>
+          {isLoading ? (
+            <div className="space-y-3 p-4"><Skeleton /><Skeleton /><Skeleton /></div>
+          ) : data.recentActivity.length ? (
+            <ul className="divide-y divide-slate-100">
+              {data.recentActivity.map((a: any) => (
+                <li key={a.id} className="px-4 py-3">
+                  <p className="text-sm text-slate-800">{a.summary}</p>
+                  <p className="mt-0.5 text-xs text-slate-500">{a.actorName} · {fmtDateTime(a.createdAt)}</p>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <EmptyState title="No activity to show" description="Changes made in your company appear here." />
+          )}
+        </Card>
+      </div>
+
+      <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-3">
+        {['Sales overview', 'Stock alerts', 'Finance summary'].map((t) => (
+          <Card key={t} title={t}>
+            <EmptyState title="Coming with business modules" description="This widget fills in when its module is added." />
+          </Card>
+        ))}
+      </div>
+    </div>
+  );
+}

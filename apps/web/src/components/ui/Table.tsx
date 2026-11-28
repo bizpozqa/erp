@@ -1,0 +1,121 @@
+/**
+ * DataTable with loading, empty and error states, plus Toolbar (search + filters) and
+ * Pagination. On small screens the table scrolls horizontally inside its card.
+ */
+import clsx from 'clsx';
+import { ChevronLeft, ChevronRight, Search } from 'lucide-react';
+import type { ReactNode } from 'react';
+import { EmptyState, ErrorState, Skeleton } from './Feedback';
+import { Input, Select } from './Form';
+
+export interface Column<T> {
+  key: string;
+  header: ReactNode;
+  cell: (row: T) => ReactNode;
+  className?: string;
+  /** Hide on narrow screens. */
+  hideOnMobile?: boolean;
+}
+
+export function DataTable<T>({
+  columns, rows, rowKey, loading, error, onRetry, empty, onRowClick,
+}: {
+  columns: Column<T>[];
+  rows: T[] | undefined;
+  rowKey: (row: T) => string;
+  loading?: boolean;
+  error?: unknown;
+  onRetry?: () => void;
+  empty?: ReactNode;
+  onRowClick?: (row: T) => void;
+}) {
+  if (error) return <ErrorState error={error} onRetry={onRetry} />;
+  return (
+    <div className="overflow-x-auto">
+      <table className="min-w-full text-left text-sm">
+        <thead>
+          <tr className="border-b border-slate-200 bg-slate-50/60">
+            {columns.map((c) => (
+              <th key={c.key} className={clsx('px-4 py-2.5 text-xs font-semibold uppercase tracking-wide text-slate-500 whitespace-nowrap', c.hideOnMobile && 'hidden md:table-cell', c.className)}>
+                {c.header}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-slate-100">
+          {loading &&
+            Array.from({ length: 5 }).map((_, i) => (
+              <tr key={i}>
+                {columns.map((c) => (
+                  <td key={c.key} className={clsx('px-4 py-3', c.hideOnMobile && 'hidden md:table-cell')}>
+                    <Skeleton />
+                  </td>
+                ))}
+              </tr>
+            ))}
+          {!loading &&
+            rows?.map((r) => (
+              <tr key={rowKey(r)} onClick={onRowClick ? () => onRowClick(r) : undefined} className={clsx(onRowClick && 'cursor-pointer hover:bg-slate-50')}>
+                {columns.map((c) => (
+                  <td key={c.key} className={clsx('px-4 py-3 align-middle', c.hideOnMobile && 'hidden md:table-cell', c.className)}>
+                    {c.cell(r)}
+                  </td>
+                ))}
+              </tr>
+            ))}
+        </tbody>
+      </table>
+      {!loading && rows && rows.length === 0 && (empty ?? <EmptyState title="Nothing here yet" />)}
+    </div>
+  );
+}
+
+export function Toolbar({ search, onSearch, placeholder = 'Search…', children }: { search?: string; onSearch?: (v: string) => void; placeholder?: string; children?: ReactNode }) {
+  return (
+    <div className="flex flex-col gap-2 border-b border-slate-100 p-3 sm:flex-row sm:items-center sm:p-4">
+      {onSearch && (
+        <div className="relative flex-1 sm:max-w-xs">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+          <Input value={search} onChange={(e) => onSearch(e.target.value)} placeholder={placeholder} className="pl-9" aria-label="Search" />
+        </div>
+      )}
+      <div className="flex flex-wrap gap-2">{children}</div>
+    </div>
+  );
+}
+
+export function FilterSelect({ value, onChange, options, label }: { value: string; onChange: (v: string) => void; options: { value: string; label: string }[]; label: string }) {
+  return (
+    <Select value={value} onChange={(e) => onChange(e.target.value)} aria-label={label} className="w-auto min-w-[9rem]">
+      <option value="">{label}: All</option>
+      {options.map((o) => (
+        <option key={o.value} value={o.value}>{o.label}</option>
+      ))}
+    </Select>
+  );
+}
+
+export function Pagination({ page, pageSize, total, onPage }: { page: number; pageSize: number; total: number; onPage: (p: number) => void }) {
+  const pages = Math.max(1, Math.ceil(total / pageSize));
+  if (total === 0) return null;
+  const from = (page - 1) * pageSize + 1;
+  const to = Math.min(total, page * pageSize);
+  return (
+    <div className="flex items-center justify-between border-t border-slate-100 px-4 py-3 text-sm text-slate-500">
+      <span>
+        {from}–{to} of {total}
+      </span>
+      <div className="flex items-center gap-1">
+        <button className="rounded-lg p-1.5 hover:bg-slate-100 disabled:opacity-40" disabled={page <= 1} onClick={() => onPage(page - 1)} aria-label="Previous page">
+          <ChevronLeft className="h-4 w-4" />
+        </button>
+        <span className="px-2">
+          {page} / {pages}
+        </span>
+        <button className="rounded-lg p-1.5 hover:bg-slate-100 disabled:opacity-40" disabled={page >= pages} onClick={() => onPage(page + 1)} aria-label="Next page">
+          <ChevronRight className="h-4 w-4" />
+        </button>
+      </div>
+    </div>
+  );
+}

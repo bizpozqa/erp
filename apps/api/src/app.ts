@@ -90,7 +90,7 @@ export async function buildApp() {
   // In production the API also serves the built web app.
   const webDist = config.WEB_DIST_DIR ? path.resolve(config.WEB_DIST_DIR) : null;
   if (webDist && fs.existsSync(webDist)) {
-    await app.register(fastifyStatic, { root: webDist, prefix: '/', wildcard: false });
+    await app.register(fastifyStatic, { root: webDist, prefix: '/', wildcard: true });
     app.setNotFoundHandler((req, reply) => {
       if (req.url.startsWith('/api/')) return reply.status(404).send({ error: { code: 'NOT_FOUND', message: 'Not found.' } });
       return reply.sendFile('index.html', webDist);
