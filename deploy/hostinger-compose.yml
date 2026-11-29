@@ -1,0 +1,82 @@
+# Compose file for Hostinger's VPS Docker Manager, which does not build images.
+# The app container fetches the code from GitHub, builds it once per commit (cached in a volume),
+# then starts. Restarting the project deploys the latest commit on main.
+# Environment: DOMAIN, REPO_URL, POSTGRES_PASSWORD, APP_DB_PASSWORD, SEED_DEMO, SEED_ADMIN_PASSWORD, SEED_SUPPORT_PASSWORD
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: biz_erp
+      POSTGRES_USER: erp_owner
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U erp_owner -d biz_erp"]
+      interval: 5s
+      retries: 20
+
+  app:
+    image: node:22-bookworm
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    working_dir: /work
+    command:
+      - sh
+      - -c
+      - |
+        set -e
+        if [ ! -d src/.git ]; then git clone --depth 1 -b main "$$REPO_URL" src; else git -C src fetch --depth 1 origin main && git -C src reset --hard origin/main; fi
+        cd src
+        rev=$$(git rev-parse HEAD)
+        if [ "$$(cat /work/built 2>/dev/null)" != "$$rev" ]; then
+          echo "[deploy] building $$rev"
+          corepack enable
+          CI=true COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm install --frozen-lockfile
+          pnpm build
+          echo "$$rev" > /work/built
+        fi
+        cd apps/api
+        export NODE_ENV=production
+        node dist/bootstrap.js
+        exec node dist/server.js
+    environment:
+      REPO_URL: ${REPO_URL:?set REPO_URL}
+      PORT: "4000"
+      HOST: 0.0.0.0
+      WEB_DIST_DIR: /work/src/apps/web/dist
+      STORAGE_DIR: /data/storage
+      DATABASE_URL: postgres://erp_app:${APP_DB_PASSWORD:?set APP_DB_PASSWORD}@db:5432/biz_erp
+      DATABASE_OWNER_URL: postgres://erp_owner:${POSTGRES_PASSWORD}@db:5432/biz_erp
+      DATABASE_APP_ROLE: erp_app
+      DATABASE_APP_PASSWORD: ${APP_DB_PASSWORD}
+      APP_URL: https://${DOMAIN:?set DOMAIN}
+      COOKIE_SECURE: "true"
+      SEED_DEMO: ${SEED_DEMO:-false}
+      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-}
+      SEED_SUPPORT_PASSWORD: ${SEED_SUPPORT_PASSWORD:-}
+    volumes:
+      - work:/work
+      - uploads:/data/storage
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on: [app]
+    ports:
+      - "80:80"
+      - "443:443"
+    command: caddy reverse-proxy --from ${DOMAIN} --to app:4000
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  pgdata:
+  uploads:
+  work:
+  caddy_data:
+  caddy_config:
