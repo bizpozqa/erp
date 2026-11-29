@@ -44,6 +44,19 @@ async function waitForDb(url: string) {
 export async function bootstrap() {
   const ownerUrl = config.DATABASE_OWNER_URL ?? config.DATABASE_URL;
   await waitForDb(ownerUrl);
+  // Several app processes may start at once: let one prepare the database while the others wait.
+  const lock = new pg.Client({ connectionString: ownerUrl });
+  await lock.connect();
+  try {
+    await lock.query('select pg_advisory_lock(7242001)');
+    await prepare(ownerUrl);
+  } finally {
+    await lock.query('select pg_advisory_unlock(7242001)').catch(() => {});
+    await lock.end();
+  }
+}
+
+async function prepare(ownerUrl: string) {
   await ensureAppRole(ownerUrl);
   await runMigrations(ownerUrl);
   console.log('[bootstrap] migrations applied');
@@ -51,6 +64,8 @@ export async function bootstrap() {
   if (process.env.SEED_DEMO === 'true') {
     const client = new pg.Client({ connectionString: ownerUrl });
     await client.connect();
+    // Row-Level Security applies to the table owner too, so read in bypass mode.
+    await client.query("select set_config('app.bypass', 'on', false)");
     const { rows } = await client.query('select count(*)::int as n from platform_users');
     await client.end();
     if (rows[0].n === 0) {

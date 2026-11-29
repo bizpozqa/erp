@@ -31,12 +31,26 @@ import userRoutes from './modules/users/users.routes';
 import authPlugin from './plugins/auth';
 import csrfPlugin from './plugins/csrf';
 
-export async function buildApp() {
+export interface BuildOptions {
+  /** While this returns false, every request gets 503 (used while the database is being prepared). */
+  isReady?: () => boolean;
+}
+
+export async function buildApp(opts: BuildOptions = {}) {
   const app = Fastify({
     logger: config.NODE_ENV === 'test' ? false : { level: isProd ? 'info' : 'warn' },
     trustProxy: true,
     bodyLimit: 1024 * 1024,
   });
+
+  if (opts.isReady) {
+    const isReady = opts.isReady;
+    app.addHook('onRequest', async (_req, reply) => {
+      if (isReady()) return;
+      reply.header('retry-after', '5');
+      return reply.status(503).send({ error: { code: 'STARTING', message: 'The app is starting. Try again in a few seconds.' } });
+    });
+  }
 
   await app.register(helmet, {
     contentSecurityPolicy: isProd
