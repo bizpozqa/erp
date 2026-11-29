@@ -17,8 +17,11 @@ async function ensureAppRole(ownerUrl: string) {
   try {
     const { rows } = await client.query('select 1 from pg_roles where rolname = $1', [role]);
     const lit = (await client.query('select quote_literal($1) as q', [password])).rows[0].q as string;
-    const verb = rows.length ? 'ALTER' : 'CREATE';
-    await client.query(`${verb} ROLE "${role}" LOGIN PASSWORD ${lit} NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE`);
+    if (rows.length) {
+      // Keep the password in sync when allowed; an existing role managed elsewhere is fine as is.
+      await client.query(`ALTER ROLE "${role}" WITH LOGIN PASSWORD ${lit}`).catch((err) => console.warn(`[bootstrap] could not update role ${role}: ${err.message}`));
+    }
+    else await client.query(`CREATE ROLE "${role}" LOGIN PASSWORD ${lit} NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE`);
   } finally {
     await client.end();
   }

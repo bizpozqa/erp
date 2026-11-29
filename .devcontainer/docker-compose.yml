@@ -1,0 +1,30 @@
+# Development container for GitHub Codespaces: Node 22 + PostgreSQL 16 with demo data.
+services:
+  app:
+    image: mcr.microsoft.com/devcontainers/javascript-node:1-22-bookworm
+    command: sleep infinity
+    volumes:
+      - ../..:/workspaces:cached
+    network_mode: service:db
+    environment:
+      DATABASE_URL: postgres://erp_app:erp_app_dev@localhost:5432/biz_erp
+      DATABASE_OWNER_URL: postgres://erp_owner:erp_owner_dev@localhost:5432/biz_erp
+      DATABASE_APP_ROLE: erp_app
+      DATABASE_APP_PASSWORD: erp_app_dev
+      SEED_DEMO: "true"
+      PORT: "4000"
+      HOST: 0.0.0.0
+      STORAGE_DIR: /workspaces/.biz-erp-storage
+
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: biz_erp
+      POSTGRES_USER: erp_owner
+      POSTGRES_PASSWORD: erp_owner_dev
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+volumes:
+  pgdata:

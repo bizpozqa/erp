@@ -5,6 +5,15 @@ users, roles and permissions, subscriptions and plans, a module registry, settin
 dashboards. Business modules (POS, Inventory, Accounting, HR, ...) are registered as placeholders
 only and get built module by module on top of this core.
 
+## Try it in your browser
+
+[![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/bizpozqa/erp?quickstart=1)
+
+Click the button, then **Create codespace**. The first start takes about 5 minutes (it installs,
+builds and loads the demo data); after that, open the **Ports** tab and click the globe icon next to
+**Biz ERP (4000)**. Sign in with the demo accounts below. Stop the codespace when you are done
+(github.com/codespaces) so it doesn't use your free hours.
+
 ## Stack
 
 | Layer | Choice |
