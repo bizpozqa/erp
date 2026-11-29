@@ -73,8 +73,8 @@ export async function seed() {
 
     // Platform staff
     await tx.insert(schema.platformUsers).values([
-      { fullName: 'Platform Admin', email: 'admin@bizerp.local', role: 'super_admin', passwordHash: await hashPassword('Admin@12345') },
-      { fullName: 'Support Agent', email: 'support@bizerp.local', role: 'support', passwordHash: await hashPassword('Support@12345') },
+      { fullName: 'Platform Admin', email: 'admin@bizerp.local', role: 'super_admin', passwordHash: await hashPassword(process.env.SEED_ADMIN_PASSWORD || 'Admin@12345') },
+      { fullName: 'Support Agent', email: 'support@bizerp.local', role: 'support', passwordHash: await hashPassword(process.env.SEED_SUPPORT_PASSWORD || 'Support@12345') },
     ]);
 
     // Plans

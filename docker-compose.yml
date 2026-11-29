@@ -30,6 +30,8 @@ services:
       APP_URL: https://${DOMAIN:?set DOMAIN}
       COOKIE_SECURE: "true"
       SEED_DEMO: ${SEED_DEMO:-false}
+      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-}
+      SEED_SUPPORT_PASSWORD: ${SEED_SUPPORT_PASSWORD:-}
     volumes:
       - uploads:/data/storage
 
