@@ -2,7 +2,7 @@ import { cpSync } from 'node:fs';
 import { defineConfig } from 'tsup';
 
 export default defineConfig({
-  entry: { server: 'src/server.ts', migrate: 'src/db/migrate.ts', seed: 'src/db/seed/index.ts' },
+  entry: { server: 'src/server.ts', migrate: 'src/db/migrate.ts', seed: 'src/db/seed/index.ts', bootstrap: 'src/db/bootstrap.ts' },
   format: 'esm',
   target: 'node20',
   platform: 'node',

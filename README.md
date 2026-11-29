@@ -97,4 +97,18 @@ The API serves the web app, so one Node process and one PostgreSQL database are 
 Run it behind HTTPS (Nginx, Caddy or a platform load balancer). Shared PHP hosting cannot run it;
 use a VPS or a Node.js host with PostgreSQL.
 
+## Deploy with Docker (VPS)
+
+`docker-compose.yml` runs PostgreSQL, the app and Caddy (automatic HTTPS). On a server with Docker:
+
+```bash
+export DOMAIN=erp.example.com POSTGRES_PASSWORD=<strong> APP_DB_PASSWORD=<strong> SEED_DEMO=true
+docker compose up -d --build
+```
+
+Point the domain's A record at the server first so Caddy can get a certificate. On start the app
+creates the runtime database role, applies migrations and, with `SEED_DEMO=true`, loads the demo data
+once into an empty database. To build straight from GitHub instead of a checkout, set
+`APP_SOURCE=https://github.com/<owner>/biz-erp.git#main` (add a read-only token for a private repo).
+
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/ADDING_A_MODULE.md](docs/ADDING_A_MODULE.md).

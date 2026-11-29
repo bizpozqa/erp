@@ -1,0 +1,52 @@
+# Production stack: PostgreSQL + the app + Caddy (automatic HTTPS).
+# Required environment: DOMAIN, POSTGRES_PASSWORD, APP_DB_PASSWORD. Optional: SEED_DEMO=true, GIT_TOKEN.
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: biz_erp
+      POSTGRES_USER: erp_owner
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U erp_owner -d biz_erp"]
+      interval: 5s
+      retries: 20
+
+  app:
+    build:
+      context: ${APP_SOURCE:-.}
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://erp_app:${APP_DB_PASSWORD:?set APP_DB_PASSWORD}@db:5432/biz_erp
+      DATABASE_OWNER_URL: postgres://erp_owner:${POSTGRES_PASSWORD}@db:5432/biz_erp
+      DATABASE_APP_ROLE: erp_app
+      DATABASE_APP_PASSWORD: ${APP_DB_PASSWORD}
+      APP_URL: https://${DOMAIN:?set DOMAIN}
+      COOKIE_SECURE: "true"
+      SEED_DEMO: ${SEED_DEMO:-false}
+    volumes:
+      - uploads:/data/storage
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on: [app]
+    ports:
+      - "80:80"
+      - "443:443"
+    command: caddy reverse-proxy --from ${DOMAIN} --to app:4000
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  pgdata:
+  uploads:
+  caddy_data:
+  caddy_config:

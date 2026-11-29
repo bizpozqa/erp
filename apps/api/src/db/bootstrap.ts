@@ -1,0 +1,66 @@
+/**
+ * Container start-up: make sure the runtime database role exists, apply migrations, and load the
+ * demo data once when SEED_DEMO=true and the database has no companies yet.
+ * Usage: node dist/bootstrap.js (run before node dist/server.js)
+ */
+import pg from 'pg';
+import { config } from '../core/config';
+import { runMigrations } from './migrate';
+
+async function ensureAppRole(ownerUrl: string) {
+  const password = process.env.DATABASE_APP_PASSWORD;
+  if (!password) return;
+  const role = config.DATABASE_APP_ROLE;
+  if (!/^[a-z_][a-z0-9_]*$/.test(role)) throw new Error('Invalid DATABASE_APP_ROLE');
+  const client = new pg.Client({ connectionString: ownerUrl });
+  await client.connect();
+  try {
+    const { rows } = await client.query('select 1 from pg_roles where rolname = $1', [role]);
+    const lit = (await client.query('select quote_literal($1) as q', [password])).rows[0].q as string;
+    const verb = rows.length ? 'ALTER' : 'CREATE';
+    await client.query(`${verb} ROLE "${role}" LOGIN PASSWORD ${lit} NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE`);
+  } finally {
+    await client.end();
+  }
+}
+
+async function waitForDb(url: string) {
+  for (let i = 0; i < 60; i++) {
+    const client = new pg.Client({ connectionString: url });
+    try {
+      await client.connect();
+      await client.end();
+      return;
+    } catch {
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+  }
+  throw new Error('Database not reachable');
+}
+
+async function main() {
+  const ownerUrl = config.DATABASE_OWNER_URL ?? config.DATABASE_URL;
+  await waitForDb(ownerUrl);
+  await ensureAppRole(ownerUrl);
+  await runMigrations(ownerUrl);
+  console.log('[bootstrap] migrations applied');
+
+  if (process.env.SEED_DEMO === 'true') {
+    const client = new pg.Client({ connectionString: ownerUrl });
+    await client.connect();
+    const { rows } = await client.query('select count(*)::int as n from platform_users');
+    await client.end();
+    if (rows[0].n === 0) {
+      const { seed } = await import('./seed/index');
+      const { pool } = await import('../core/db');
+      await seed();
+      await pool.end();
+      console.log('[bootstrap] demo data loaded');
+    }
+  }
+}
+
+main().catch((err) => {
+  console.error('[bootstrap] failed', err);
+  process.exit(1);
+});
