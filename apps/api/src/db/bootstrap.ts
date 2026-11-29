@@ -1,7 +1,7 @@
 /**
  * Container start-up: make sure the runtime database role exists, apply migrations, and load the
  * demo data once when SEED_DEMO=true and the database has no companies yet.
- * Usage: node dist/bootstrap.js (run before node dist/server.js)
+ * Usage: node dist/bootstrap.js (run before node dist/server.js), or node dist/main.js for both.
  */
 import pg from 'pg';
 import { config } from '../core/config';
@@ -41,7 +41,7 @@ async function waitForDb(url: string) {
   throw new Error('Database not reachable');
 }
 
-async function main() {
+export async function bootstrap() {
   const ownerUrl = config.DATABASE_OWNER_URL ?? config.DATABASE_URL;
   await waitForDb(ownerUrl);
   await ensureAppRole(ownerUrl);
@@ -55,15 +55,20 @@ async function main() {
     await client.end();
     if (rows[0].n === 0) {
       const { seed } = await import('./seed/index');
-      const { pool } = await import('../core/db');
       await seed();
-      await pool.end();
       console.log('[bootstrap] demo data loaded');
     }
   }
 }
 
-main().catch((err) => {
-  console.error('[bootstrap] failed', err);
-  process.exit(1);
-});
+if (/bootstrap\.(js|ts)$/.test(process.argv[1] ?? '')) {
+  bootstrap()
+    .then(async () => {
+      const { pool } = await import('../core/db');
+      await pool.end();
+    })
+    .catch((err) => {
+    console.error('[bootstrap] failed', err);
+    process.exit(1);
+  });
+}

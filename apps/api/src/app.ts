@@ -10,6 +10,7 @@ import fastifyStatic from '@fastify/static';
 import Fastify from 'fastify';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { systemLog } from './core/audit';
 import { config, isProd } from './core/config';
 import { AppError } from './core/errors';
@@ -88,7 +89,12 @@ export async function buildApp() {
   await app.register(fastifyStatic, { root: uploads, prefix: '/uploads/', decorateReply: false });
 
   // In production the API also serves the built web app.
-  const webDist = config.WEB_DIST_DIR ? path.resolve(config.WEB_DIST_DIR) : null;
+  // Defaults to the monorepo's apps/web/dist next to the built API (apps/api/dist).
+  const webDist = config.WEB_DIST_DIR
+    ? path.resolve(config.WEB_DIST_DIR)
+    : isProd
+      ? path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../web/dist')
+      : null;
   if (webDist && fs.existsSync(webDist)) {
     await app.register(fastifyStatic, { root: webDist, prefix: '/', wildcard: true });
     app.setNotFoundHandler((req, reply) => {
