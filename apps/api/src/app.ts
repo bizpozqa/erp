@@ -13,6 +13,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { systemLog } from './core/audit';
 import { config, isProd } from './core/config';
+import { startup } from './core/startup';
 import { AppError } from './core/errors';
 import activityRoutes from './modules/activity/activity.routes';
 import authRoutes from './modules/auth/auth.routes';
@@ -45,8 +46,10 @@ export async function buildApp(opts: BuildOptions = {}) {
 
   if (opts.isReady) {
     const isReady = opts.isReady;
-    app.addHook('onRequest', async (_req, reply) => {
-      if (isReady()) return;
+    // Only the API waits for the database. Pages and assets are served right away, and the web
+    // app retries API calls that get STARTING.
+    app.addHook('onRequest', async (req, reply) => {
+      if (isReady() || !req.url.startsWith('/api/') || req.url.startsWith('/api/health')) return;
       reply.header('retry-after', '5');
       return reply.status(503).send({ error: { code: 'STARTING', message: 'The app is starting. Try again in a few seconds.' } });
     });
@@ -81,7 +84,11 @@ export async function buildApp(opts: BuildOptions = {}) {
     return reply.status(500).send({ error: { code: 'SERVER_ERROR', message: 'Something went wrong. Please try again.' } });
   });
 
-  app.get('/api/health', async () => ({ ok: true }));
+  app.get('/api/health', async (_req, reply) => {
+    if (!opts.isReady || opts.isReady()) return { ok: true };
+    reply.header('cache-control', 'no-store');
+    return reply.status(503).send({ ok: false, phase: startup.phase, attempt: startup.attempt, lastError: startup.lastError, startedAt: startup.startedAt });
+  });
   await app.register(authRoutes, { prefix: '/api/auth' });
   await app.register(profileRoutes, { prefix: '/api/profile' });
   await app.register(dashboardRoutes, { prefix: '/api/dashboard' });

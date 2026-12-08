@@ -8,11 +8,12 @@ import pg from 'pg';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { config } from '../core/config';
+import { startupClientOptions } from '../core/startup';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
 export async function runMigrations(url = config.DATABASE_OWNER_URL ?? config.DATABASE_URL) {
-  const client = new pg.Client({ connectionString: url });
+  const client = new pg.Client({ connectionString: url, ...startupClientOptions });
   await client.connect();
   try {
     await client.query(`select set_config('app.migrate_app_role', $1, false)`, [config.DATABASE_APP_ROLE]);

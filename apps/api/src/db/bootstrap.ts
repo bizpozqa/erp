@@ -5,6 +5,7 @@
  */
 import pg from 'pg';
 import { config } from '../core/config';
+import { describeError, setPhase, startup, startupClientOptions } from '../core/startup';
 import { runMigrations } from './migrate';
 
 async function ensureAppRole(ownerUrl: string) {
@@ -12,7 +13,7 @@ async function ensureAppRole(ownerUrl: string) {
   if (!password) return;
   const role = config.DATABASE_APP_ROLE;
   if (!/^[a-z_][a-z0-9_]*$/.test(role)) throw new Error('Invalid DATABASE_APP_ROLE');
-  const client = new pg.Client({ connectionString: ownerUrl });
+  const client = new pg.Client({ connectionString: ownerUrl, ...startupClientOptions });
   await client.connect();
   try {
     const { rows } = await client.query('select 1 from pg_roles where rolname = $1', [role]);
@@ -28,26 +29,37 @@ async function ensureAppRole(ownerUrl: string) {
 }
 
 async function waitForDb(url: string) {
-  for (let i = 0; i < 60; i++) {
-    const client = new pg.Client({ connectionString: url });
+  let last: unknown;
+  for (let i = 0; i < 10; i++) {
+    const client = new pg.Client({ connectionString: url, ...startupClientOptions });
     try {
       await client.connect();
+      await client.query('select 1');
       await client.end();
       return;
-    } catch {
+    } catch (err) {
+      last = err;
+      startup.lastError = `connecting to database: ${describeError(err)}`;
+      console.warn(`[bootstrap] database not reachable yet: ${describeError(err)}`);
+      await client.end().catch(() => {});
       await new Promise((r) => setTimeout(r, 2000));
     }
   }
-  throw new Error('Database not reachable');
+  // Keep the driver's reason (wrong password, SSL, unknown host...) so it shows on /api/health.
+  throw new Error(`Database not reachable: ${describeError(last)}`);
 }
 
 export async function bootstrap() {
   const ownerUrl = config.DATABASE_OWNER_URL ?? config.DATABASE_URL;
+  setPhase('connecting to database');
   await waitForDb(ownerUrl);
   // Several app processes may start at once: let one prepare the database while the others wait.
-  const lock = new pg.Client({ connectionString: ownerUrl });
+  // The wait is bounded so a stuck holder cannot keep this process starting forever.
+  setPhase('waiting for start-up lock');
+  const lock = new pg.Client({ connectionString: ownerUrl, ...startupClientOptions });
   await lock.connect();
   try {
+    await lock.query("set lock_timeout = '120s'");
     await lock.query('select pg_advisory_lock(7242001)');
     await prepare(ownerUrl);
   } finally {
@@ -57,12 +69,15 @@ export async function bootstrap() {
 }
 
 async function prepare(ownerUrl: string) {
+  setPhase('checking database role');
   await ensureAppRole(ownerUrl);
+  setPhase('applying migrations');
   await runMigrations(ownerUrl);
   console.log('[bootstrap] migrations applied');
 
   if (process.env.SEED_DEMO === 'true') {
-    const client = new pg.Client({ connectionString: ownerUrl });
+    setPhase('checking demo data');
+    const client = new pg.Client({ connectionString: ownerUrl, ...startupClientOptions });
     await client.connect();
     // Row-Level Security applies to the table owner too, so read in bypass mode.
     await client.query("select set_config('app.bypass', 'on', false)");

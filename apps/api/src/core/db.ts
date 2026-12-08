@@ -17,7 +17,7 @@ import { config } from './config';
 // Return DATE columns as plain 'YYYY-MM-DD' strings, not JS Dates shifted by time zone.
 pg.types.setTypeParser(1082, (v) => v);
 
-export const pool = new pg.Pool({ connectionString: config.DATABASE_URL, max: 20 });
+export const pool = new pg.Pool({ connectionString: config.DATABASE_URL, max: 20, connectionTimeoutMillis: 15_000, keepAlive: true });
 export const db = drizzle(pool, { schema });
 
 export type Db = NodePgDatabase<typeof schema>;

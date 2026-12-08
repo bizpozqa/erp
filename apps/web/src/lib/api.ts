@@ -22,7 +22,9 @@ export class ApiError extends Error {
 
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
-async function request<T>(method: Method, url: string, body?: unknown): Promise<T> {
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+async function request<T>(method: Method, url: string, body?: unknown, attempt = 0): Promise<T> {
   const headers: Record<string, string> = { 'x-requested-with': 'biz-erp' };
   const isForm = body instanceof FormData;
   if (body !== undefined && !isForm) headers['content-type'] = 'application/json';
@@ -34,7 +36,18 @@ async function request<T>(method: Method, url: string, body?: unknown): Promise<
     body: body === undefined ? undefined : isForm ? body : JSON.stringify(body),
   });
   const text = await res.text();
-  const data = text ? JSON.parse(text) : null;
+  let data: any = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    data = null;
+  }
+  // While the server is still preparing the database it rejects every API call before handling
+  // it, so retrying is safe for any method. Give up after about two minutes.
+  if (res.status === 503 && data?.error?.code === 'STARTING' && attempt < 40) {
+    await sleep(3000);
+    return request<T>(method, url, body, attempt + 1);
+  }
   if (!res.ok) {
     const e = data?.error ?? {};
     throw new ApiError(res.status, e.code ?? 'ERROR', e.message ?? 'Request failed.', e.details?.fields ?? {});
