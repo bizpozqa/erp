@@ -8,12 +8,15 @@
 import { buildApp } from './app';
 import { config } from './core/config';
 import { describeError, setPhase, startup } from './core/startup';
-import { bootstrap } from './db/bootstrap';
+import { pool } from './core/db';
+import { bootstrap, requestFullBootstrap } from './db/bootstrap';
 import { syncModuleRegistry } from './modules/registry/sync';
 
 const app = await buildApp({ isReady: () => startup.ready });
 await app.listen({ port: config.PORT, host: config.HOST });
 console.log(`Biz ERP listening on port ${config.PORT}, preparing database...`);
+// Open the runtime pool's first connection (TLS handshake, waking the database) in parallel.
+pool.query('select 1').catch(() => {});
 
 for (;;) {
   startup.attempt++;
@@ -27,6 +30,8 @@ for (;;) {
     break;
   } catch (err) {
     startup.lastError = `${startup.phase}: ${describeError(err)}`;
+    // The runtime role's password was rejected: re-sync it (and everything else) next time.
+    if ((err as { code?: string })?.code === '28P01') requestFullBootstrap();
     console.error(`[main] start-up attempt ${startup.attempt} failed during "${startup.phase}"`, err);
     const delay = Math.min(5_000 * startup.attempt, 60_000);
     await new Promise((r) => setTimeout(r, delay));

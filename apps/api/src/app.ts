@@ -2,6 +2,7 @@
  * Builds the Fastify application. Each core area is a plugin registered under /api/<area>.
  * Future business modules register their routes the same way (see docs/ADDING_A_MODULE.md).
  */
+import compress from '@fastify/compress';
 import cookie from '@fastify/cookie';
 import helmet from '@fastify/helmet';
 import multipart from '@fastify/multipart';
@@ -60,6 +61,8 @@ export async function buildApp(opts: BuildOptions = {}) {
       ? { directives: { defaultSrc: ["'self'"], imgSrc: ["'self'", 'data:', 'blob:'], styleSrc: ["'self'", "'unsafe-inline'"], scriptSrc: ["'self'"] } }
       : false,
   });
+  // gzip/brotli for JSON and the web bundle (the main script is ~0.5 MB uncompressed).
+  await app.register(compress, { global: true, threshold: 1024 });
   await app.register(cookie);
   await app.register(rateLimit, { global: false });
   await app.register(multipart, { limits: { fileSize: 2 * 1024 * 1024, files: 1 } });
@@ -117,7 +120,16 @@ export async function buildApp(opts: BuildOptions = {}) {
       ? path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../web/dist')
       : null;
   if (webDist && fs.existsSync(webDist)) {
-    await app.register(fastifyStatic, { root: webDist, prefix: '/', wildcard: true });
+    await app.register(fastifyStatic, {
+      root: webDist,
+      prefix: '/',
+      wildcard: true,
+      // Vite puts a content hash in every file name under /assets/, so browsers can keep them.
+      setHeaders: (res, filePath) => {
+        if (filePath.includes(`${path.sep}assets${path.sep}`)) res.header('cache-control', 'public, max-age=31536000, immutable');
+        else res.header('cache-control', 'no-cache');
+      },
+    });
     app.setNotFoundHandler((req, reply) => {
       if (req.url.startsWith('/api/')) return reply.status(404).send({ error: { code: 'NOT_FOUND', message: 'Not found.' } });
       return reply.sendFile('index.html', webDist);
