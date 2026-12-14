@@ -58,11 +58,12 @@ function Leaf({ item, onNavigate, nested }: { item: NavItem; onNavigate: () => v
   );
 }
 
-export function Sidebar({ items, header, open, onClose }: { items: NavItem[]; header: React.ReactNode; open: boolean; onClose: () => void }) {
+/** overlay: the menu stays hidden at every screen size and slides in from the menu button (used on full-screen pages like POS). */
+export function Sidebar({ items, header, open, onClose, overlay = false }: { items: NavItem[]; header: React.ReactNode; open: boolean; onClose: () => void; overlay?: boolean }) {
   return (
     <>
-      {open && <div className="fixed inset-0 z-30 bg-slate-900/30 lg:hidden" onClick={onClose} />}
-      <aside className={clsx('fixed inset-y-0 left-0 z-40 flex w-64 flex-col border-r border-slate-200 bg-white transition-transform lg:translate-x-0', open ? 'translate-x-0' : '-translate-x-full')}>
+      {open && <div className={clsx('fixed inset-0 z-30 bg-slate-900/30', !overlay && 'lg:hidden')} onClick={onClose} />}
+      <aside className={clsx('fixed inset-y-0 left-0 z-40 flex w-64 flex-col border-r border-slate-200 bg-white transition-transform', !overlay && 'lg:translate-x-0', open ? 'translate-x-0 shadow-xl' : '-translate-x-full')}>
         <div className="flex h-16 shrink-0 items-center border-b border-slate-200 px-4">{header}</div>
         <nav className="flex-1 overflow-y-auto px-3 py-4" aria-label="Main">
           <ul className="space-y-0.5">

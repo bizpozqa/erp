@@ -47,6 +47,8 @@ export function PosPage() {
   const [askStaff, setAskStaff] = useState<{ item: Item } | { line: Line } | null>(null);
   const [checkout, setCheckout] = useState(false);
   const [done, setDone] = useState<Sale | null>(null);
+  // Phones: the cart opens full screen from the bottom bar.
+  const [cartOpen, setCartOpen] = useState(false);
 
   const items = q.data?.items ?? [];
   const byType = useMemo(() => items.filter((i) => type === 'all' || i.kind === type), [items, type]);
@@ -77,9 +79,9 @@ export function PosPage() {
 
   return (
     <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
-      <section className="min-w-0 flex-1 space-y-3">
+      <section className={clsx('min-w-0 flex-1 space-y-3', cart.length > 0 && 'pb-24 lg:pb-0')}>
         <div className="flex flex-wrap items-center gap-2">
-          <div className="relative min-w-[14rem] flex-1 sm:max-w-md">
+          <div className="relative w-full flex-1 sm:w-auto sm:min-w-[14rem] sm:max-w-md">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
             <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search name, code or scan barcode" className="h-11 pl-9" aria-label="Search items" autoFocus
               onKeyDown={(e) => {
@@ -88,10 +90,10 @@ export function PosPage() {
                 if (hit) { tap(hit); setSearch(''); }
               }} />
           </div>
-          <div className="flex rounded-lg bg-slate-200 p-0.5" role="group" aria-label="Item type">
+          <div className="flex w-full overflow-x-auto rounded-lg bg-slate-200 p-0.5 sm:w-auto" role="group" aria-label="Item type">
             {(['all', 'service', 'product', 'package'] as const).map((t) => (
               <button key={t} type="button" onClick={() => { setType(t); setCat('All'); }} aria-pressed={type === t}
-                className={clsx('rounded-md px-3 py-1.5 text-sm font-semibold', type === t ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600')}>
+                className={clsx('flex-1 whitespace-nowrap rounded-md px-3 py-2 text-sm font-semibold sm:flex-none sm:py-1.5', type === t ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600')}>
                 {t === 'all' ? 'All' : `${KIND[t].label}s`}
               </button>
             ))}
@@ -106,7 +108,7 @@ export function PosPage() {
           ))}
         </div>
         {shown.length ? (
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-2.5">
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-[repeat(auto-fill,minmax(150px,1fr))]">
             {shown.map((i) => (
               <button key={i.id} type="button" onClick={() => tap(i)} aria-label={`Add ${i.name}`}
                 className="flex min-h-[120px] flex-col gap-1.5 rounded-xl border border-slate-200 bg-white p-3 text-left transition hover:border-brand-200 hover:shadow-md active:scale-[.98]">
@@ -125,10 +127,13 @@ export function PosPage() {
         )}
       </section>
 
-      <aside aria-label="Cart" className="flex w-full flex-col rounded-xl border border-slate-200 bg-white lg:sticky lg:top-20 lg:h-[calc(100vh-6.5rem)] lg:w-[370px] lg:shrink-0">
+      <aside aria-label="Cart" className={clsx('flex-col bg-white lg:sticky lg:top-[4.25rem] lg:flex lg:h-[calc(100vh-5rem)] lg:w-[370px] lg:shrink-0 lg:rounded-xl lg:border lg:border-slate-200', cartOpen ? 'fixed inset-0 z-40 flex' : 'hidden')}>
         <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
           <h2 className="flex items-center gap-2 font-semibold text-slate-900"><ShoppingCart className="h-4 w-4" /> Cart <span className="text-sm font-medium text-slate-500">({count} items)</span></h2>
-          {cart.length > 0 && <button type="button" onClick={() => setCart([])} className="text-sm font-medium text-red-700 hover:underline">Clear</button>}
+          <span className="flex items-center gap-3">
+            {cart.length > 0 && <button type="button" onClick={() => setCart([])} className="text-sm font-medium text-red-700 hover:underline">Clear</button>}
+            <Button variant="secondary" size="sm" className="lg:hidden" onClick={() => setCartOpen(false)}>Add more</Button>
+          </span>
         </div>
         <div className="flex-1 overflow-y-auto px-4">
           {!cart.length && <p className="py-12 text-center text-sm text-slate-500">Tap an item to add it to the bill.</p>}
@@ -159,10 +164,20 @@ export function PosPage() {
           <div className="flex justify-between text-slate-600"><span>Subtotal</span><span>{fmt(subtotal)}</span></div>
           <div className="flex justify-between text-lg font-bold text-slate-900"><span>Total</span><span>{fmt(subtotal)}</span></div>
           <p className="text-xs text-slate-500">Discount is added at checkout.</p>
-          <Button className="mt-2 h-12 w-full text-base" disabled={!cart.length} onClick={() => setCheckout(true)}>Checkout · {fmt(subtotal)}</Button>
+          <Button className="mt-2 h-12 w-full text-base" disabled={!cart.length} onClick={() => { setCartOpen(false); setCheckout(true); }}>Checkout · {fmt(subtotal)}</Button>
         </div>
       </aside>
 
+      {cart.length > 0 && !cartOpen && (
+        <button type="button" onClick={() => setCartOpen(true)}
+          className="fixed inset-x-3 bottom-3 z-30 flex h-14 items-center justify-between rounded-2xl bg-brand-600 px-4 text-[15px] font-bold text-white shadow-lg shadow-brand-600/30 lg:hidden">
+          <span className="flex items-center gap-2.5">
+            <span className="flex h-7 min-w-7 items-center justify-center rounded-full bg-white px-1.5 text-sm text-brand-700">{count}</span>
+            View cart
+          </span>
+          <span>{fmt(subtotal)} ›</span>
+        </button>
+      )}
       <StaffModal
         target={askStaff}
         staff={q.data?.staff ?? []}
