@@ -7,6 +7,7 @@ import { Alert, Avatar, Dropdown } from '../components/ui';
 import { useAuth, useTenantMe } from '../lib/auth';
 import { titleCase } from '../lib/format';
 import { BranchSelector } from './BranchSelector';
+import { DayCloseButton } from '../features/pos/Shift';
 import { Breadcrumbs } from './Breadcrumbs';
 import { NotificationsBell } from './Notifications';
 import { Sidebar } from './Sidebar';
@@ -41,6 +42,7 @@ export function AppShell() {
           </button>
           {focus ? <span className="hidden truncate text-sm font-semibold text-slate-800 sm:inline">POS Billing</span> : <span className="hidden truncate text-sm font-medium text-slate-500 md:inline lg:hidden">{me.tenant.name}</span>}
           <BranchSelector />
+          {focus && <DayCloseButton />}
           <div className="ml-auto flex items-center gap-1 sm:gap-2">
             <NotificationsBell />
             <Dropdown

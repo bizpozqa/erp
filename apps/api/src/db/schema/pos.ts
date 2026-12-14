@@ -2,9 +2,34 @@
  * POS Billing tables. A sale belongs to a company and a branch. Item names, prices, staff
  * and payment type are copied onto the sale so receipts never change when masters change.
  */
-import { foreignKey, index, integer, numeric, pgTable, text, unique, uuid } from 'drizzle-orm/pg-core';
+import { sql } from 'drizzle-orm';
+import { date, foreignKey, index, integer, jsonb, numeric, pgTable, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { createdAt, id } from './common';
 import { branches, catalogItems, paymentTypes, tenants, users } from './tenant';
+
+/**
+ * A cashier's working day at one branch: Day Open to Close. Every sale belongs to the open
+ * shift of its cashier, and the shift's business date is the day those sales count for.
+ */
+export const posShifts = pgTable('pos_shifts', {
+  id: id(),
+  tenantId: uuid('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
+  branchId: uuid('branch_id').notNull(),
+  userId: uuid('user_id').notNull(),
+  userName: text('user_name').notNull(),
+  /** The day these sales count for, in the branch's time zone, taken at Day Open. */
+  businessDate: date('business_date').notNull(),
+  openedAt: timestamp('opened_at', { withTimezone: true }).notNull().defaultNow(),
+  closedAt: timestamp('closed_at', { withTimezone: true }),
+  /** The close report, kept as it was shown when the day was closed. */
+  report: jsonb('report'),
+}, (t) => [
+  unique('pos_shifts_tenant_id_uq').on(t.tenantId, t.id),
+  uniqueIndex('pos_shifts_one_open_uq').on(t.tenantId, t.branchId, t.userId).where(sql`${t.closedAt} is null`),
+  index('pos_shifts_branch_date_idx').on(t.tenantId, t.branchId, t.businessDate),
+  foreignKey({ columns: [t.tenantId, t.branchId], foreignColumns: [branches.tenantId, branches.id], name: 'pos_shifts_branch_fk' }),
+  foreignKey({ columns: [t.tenantId, t.userId], foreignColumns: [users.tenantId, users.id], name: 'pos_shifts_user_fk' }),
+]);
 
 export const posSales = pgTable('pos_sales', {
   id: id(),
@@ -30,6 +55,9 @@ export const posSales = pgTable('pos_sales', {
   amountReceived: numeric('amount_received', { precision: 14, scale: 2 }),
   changeDue: numeric('change_due', { precision: 14, scale: 2 }),
   status: text('status').notNull().default('completed'),
+  /** The cashier's shift and the business day the sale counts for (null for sales made before shifts). */
+  shiftId: uuid('shift_id'),
+  businessDate: date('business_date'),
   notes: text('notes'),
   createdAt: createdAt(),
 }, (t) => [
@@ -40,6 +68,8 @@ export const posSales = pgTable('pos_sales', {
   foreignKey({ columns: [t.tenantId, t.cashierUserId], foreignColumns: [users.tenantId, users.id], name: 'pos_sales_cashier_fk' }),
   foreignKey({ columns: [t.tenantId, t.paymentTypeId], foreignColumns: [paymentTypes.tenantId, paymentTypes.id], name: 'pos_sales_payment_type_fk' }),
   foreignKey({ columns: [t.tenantId, t.tipStaffUserId], foreignColumns: [users.tenantId, users.id], name: 'pos_sales_tip_staff_fk' }),
+  foreignKey({ columns: [t.tenantId, t.shiftId], foreignColumns: [posShifts.tenantId, posShifts.id], name: 'pos_sales_shift_fk' }),
+  index('pos_sales_shift_idx').on(t.shiftId),
 ]);
 
 export const posSaleItems = pgTable('pos_sale_items', {

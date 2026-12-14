@@ -24,7 +24,7 @@ describe('staff with limited permissions (Cashier)', () => {
   it('sees only permitted menus', async () => {
     const s = await login(app, 'ACME', 'acme.cashier');
     const keys = navKeys(s.me.navigation);
-    expect(keys).toContain('dashboard');
+    expect(keys).not.toContain('dashboard'); // cashiers start on POS Billing
     expect(keys).toContain('pos');
     expect(keys).not.toContain('users');
     expect(keys).not.toContain('roles');
