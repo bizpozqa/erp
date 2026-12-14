@@ -1,0 +1,156 @@
+/** POS Billing: server-side totals, staff for services, discounts, payment types, branches. */
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { pool } from '../src/core/db';
+import { api, freshDb, login, makeApp, type Seed } from './helpers';
+
+let app: Awaited<ReturnType<typeof makeApp>>;
+let seed: Seed;
+let owner: ReturnType<typeof api>;
+let ids: Record<string, string> = {};
+let pay: Record<string, string> = {};
+
+beforeAll(async () => {
+  seed = await freshDb();
+  app = await makeApp();
+  owner = api(app, await login(app, 'ACME', 'acme.owner'));
+  await owner.post('/api/auth/switch-branch', { branchId: seed.acme.branches.DT });
+  for (const [path, body] of [
+    ['/api/products', { code: 'BP01', name: 'POS terminal', price: 2450 }],
+    ['/api/products', { code: 'BP02', name: 'Printer', price: 650 }],
+    ['/api/services', { code: 'SV01', name: 'Installation', price: 250 }],
+    ['/api/packages', { code: 'PK01', name: 'Starter', price: 3000, components: [{ code: 'BP01', quantity: 1 }] }],
+  ] as const) ids[body.code] = (await owner.post(path, body)).json().id;
+  for (const p of (await owner.get('/api/payment-types')).json().items) pay[p.code] = p.id;
+});
+afterAll(async () => {
+  await app.close();
+  await pool.end();
+});
+
+describe('POS catalog', () => {
+  it('lists items, payment types and branch staff', async () => {
+    const c = (await owner.get('/api/pos/catalog')).json();
+    expect(c.items.map((i: any) => i.code).sort()).toEqual(['BP01', 'BP02', 'PK01', 'SV01']);
+    expect(c.paymentTypes.map((p: any) => p.code)).toEqual(['CASH', 'CARD', 'FAWRAN']);
+    const names = c.staff.map((s: any) => s.fullName);
+    expect(names).toContain('Dana Downtown'); // assigned to DT
+    expect(names).not.toContain('Mia Cashier'); // Mall only
+  });
+});
+
+describe('POS sale', () => {
+  it('works out totals on the server and numbers invoices', async () => {
+    const r = await owner.post('/api/pos/sales', {
+      items: [
+        { itemId: ids.BP02, quantity: 2 },
+        { itemId: ids.SV01, quantity: 1, staffUserId: seed.acme.users.bmDowntown },
+      ],
+      discount: { type: 'percent', value: 10 },
+      payments: [{ paymentTypeId: pay.CASH, amount: 1500 }],
+    });
+    expect(r.statusCode).toBe(201);
+    const s = r.json();
+    expect(s.invoiceNo).toBe('INV-000001');
+    expect(s.subtotal).toBe('1550.00');
+    expect(s.discountAmount).toBe('155.00');
+    expect(s.total).toBe('1395.00');
+    expect(s.changeDue).toBe('105.00');
+    expect(s.payments).toMatchObject([{ paymentTypeName: 'Cash', amount: '1500.00' }]);
+    expect(s.items[1].staffName).toBe('Dana Downtown');
+    expect((await owner.post('/api/pos/sales', { items: [{ itemId: ids.PK01, quantity: 1 }], payments: [{ paymentTypeId: pay.CASH, amount: 3000 }] })).statusCode).toBe(400);
+    const r2 = await owner.post('/api/pos/sales', { items: [{ itemId: ids.PK01, quantity: 1, staffUserId: seed.acme.users.bmDowntown }], discount: { type: 'amount', value: 100 }, payments: [{ paymentTypeId: pay.FAWRAN, amount: 2900, reference: 'FW123' }] });
+    expect(r2.json().invoiceNo).toBe('INV-000002');
+    expect(r2.json().total).toBe('2900.00');
+  });
+
+  it('refuses bad sales', async () => {
+    const base = { payments: [{ paymentTypeId: pay.CASH, amount: 99999 }] };
+    expect((await owner.post('/api/pos/sales', { ...base, items: [{ itemId: ids.SV01, quantity: 1 }] })).json().error.message).toContain('Choose the staff');
+    expect((await owner.post('/api/pos/sales', { ...base, items: [{ itemId: ids.SV01, quantity: 1, staffUserId: seed.acme.users.cashierMall }] })).statusCode).toBe(400);
+    expect((await owner.post('/api/pos/sales', { ...base, items: [{ itemId: ids.BP01, quantity: 1 }], discount: { type: 'percent', value: 120 } })).statusCode).toBe(400);
+    expect((await owner.post('/api/pos/sales', { ...base, items: [{ itemId: ids.BP01, quantity: 1 }], discount: { type: 'amount', value: 5000 } })).statusCode).toBe(400);
+    expect((await owner.post('/api/pos/sales', { payments: [{ paymentTypeId: pay.FAWRAN, amount: 99999 }], items: [{ itemId: ids.BP01, quantity: 1 }] })).json().error.message).toContain('reference');
+    expect((await owner.post('/api/pos/sales', { payments: [{ paymentTypeId: pay.CASH, amount: 10 }], items: [{ itemId: ids.BP01, quantity: 1 }] })).statusCode).toBe(400);
+  });
+
+  it('splits a bill across payment types and adds a tip', async () => {
+    // BP02 650 + tip 50 = 700: 400 card + 350 cash, 50 change
+    const r = await owner.post('/api/pos/sales', {
+      items: [{ itemId: ids.BP02, quantity: 1 }],
+      tip: { amount: 50, staffUserId: seed.acme.users.bmDowntown },
+      payments: [{ paymentTypeId: pay.CARD, amount: 400 }, { paymentTypeId: pay.CASH, amount: 350 }],
+    });
+    expect(r.statusCode).toBe(201);
+    const s = r.json();
+    expect(s.subtotal).toBe('650.00');
+    expect(s.tipAmount).toBe('50.00');
+    expect(s.tipStaffName).toBe('Dana Downtown');
+    expect(s.total).toBe('700.00');
+    expect(s.amountReceived).toBe('750.00');
+    expect(s.changeDue).toBe('50.00');
+    expect(s.paymentTypeName).toBe('Card + Cash');
+    expect(s.payments.map((p: any) => [p.paymentTypeName, p.amount])).toEqual([['Card', '400.00'], ['Cash', '350.00']]);
+
+    const items = [{ itemId: ids.BP02, quantity: 1 }];
+    // not enough
+    expect((await owner.post('/api/pos/sales', { items, payments: [{ paymentTypeId: pay.CARD, amount: 300 }, { paymentTypeId: pay.CASH, amount: 300 }] })).json().error.message).toContain('still to pay');
+    // card cannot give change
+    expect((await owner.post('/api/pos/sales', { items, payments: [{ paymentTypeId: pay.CARD, amount: 700 }] })).json().error.message).toContain('Only cash');
+    // each Fawran payment needs its reference
+    expect((await owner.post('/api/pos/sales', { items, payments: [{ paymentTypeId: pay.CASH, amount: 300 }, { paymentTypeId: pay.FAWRAN, amount: 350 }] })).json().error.message).toContain('reference');
+    // tip staff must work in the branch
+    expect((await owner.post('/api/pos/sales', { items, tip: { amount: 5, staffUserId: seed.acme.users.cashierMall }, payments: [{ paymentTypeId: pay.CASH, amount: 655 }] })).statusCode).toBe(400);
+    // shared tip
+    const shared = (await owner.post('/api/pos/sales', { items, tip: { amount: 10 }, payments: [{ paymentTypeId: pay.CASH, amount: 660 }] })).json();
+    expect([shared.tipAmount, shared.tipStaffName, shared.changeDue]).toEqual(['10.00', null, '0.00']);
+  });
+
+  it('a cashier can sell but not give discounts or see other people’s sales', async () => {
+    const cashier = api(app, await login(app, 'ACME', 'acme.cashier'));
+    const ok = await cashier.post('/api/pos/sales', { items: [{ itemId: ids.BP02, quantity: 1 }], payments: [{ paymentTypeId: pay.CARD, amount: 650 }] });
+    expect(ok.statusCode).toBe(201);
+    expect((await cashier.get(`/api/pos/sales/${ok.json().id}`)).statusCode).toBe(200);
+    expect((await cashier.post('/api/pos/sales', { items: [{ itemId: ids.BP02, quantity: 1 }], payments: [{ paymentTypeId: pay.CARD, amount: 645 }], discount: { type: 'amount', value: 5 } })).statusCode).toBe(403);
+    expect((await cashier.get('/api/pos/sales')).statusCode).toBe(403);
+  });
+
+  it('other companies cannot see the sales', async () => {
+    const globex = api(app, await login(app, 'GLOBEX', 'globex.owner'));
+    const list = (await owner.get('/api/pos/sales')).json();
+    expect((await globex.get(`/api/pos/sales/${list.items[0].id}`)).statusCode).toBe(404);
+    expect((await globex.get('/api/pos/sales')).json().total).toBe(0);
+  });
+});
+
+describe('Stock', () => {
+  it('is set per branch in Products, shown in POS and reduced by sales (packages reduce their products)', async () => {
+    // BP01 tracked with 10 in Downtown; BP02 not tracked
+    const put = await owner.put(`/api/products/${ids.BP01}`, { code: 'BP01', name: 'POS terminal', price: 2450, stock: 10 });
+    expect(put.statusCode).toBe(200);
+    const list = (await owner.get('/api/products', { search: 'BP0' })).json().items;
+    expect(Object.fromEntries(list.map((i: any) => [i.code, i.stock]))).toEqual({ BP01: 10, BP02: null });
+    // Leaving stock empty on edit keeps it
+    await owner.put(`/api/products/${ids.BP01}`, { code: 'BP01', name: 'POS terminal', price: 2450 });
+    expect((await owner.get(`/api/products/${ids.BP01}`)).json().stock).toBe(10);
+
+    const r = await owner.post('/api/pos/sales', {
+      items: [{ itemId: ids.BP01, quantity: 2 }, { itemId: ids.BP02, quantity: 1 }, { itemId: ids.PK01, quantity: 1, staffUserId: seed.acme.users.bmDowntown }],
+      payments: [{ paymentTypeId: pay.CASH, amount: 100000 }],
+    });
+    expect(r.statusCode).toBe(201);
+    const cat = (await owner.get('/api/pos/catalog')).json().items;
+    const stock = Object.fromEntries(cat.map((i: any) => [i.code, i.stock]));
+    expect(stock).toEqual({ BP01: 7, BP02: null, PK01: null, SV01: null }); // 10 - 2 sold - 1 in the package
+
+    // Another branch has its own (untracked) stock
+    await owner.post('/api/auth/switch-branch', { branchId: seed.acme.branches.MALL });
+    expect((await owner.get(`/api/products/${ids.BP01}`)).json().stock).toBe(null);
+    await owner.post('/api/auth/switch-branch', { branchId: seed.acme.branches.DT });
+  });
+
+  it('can be set from the Excel upload', async () => {
+    const r = await owner.post('/api/products/import', { updateExisting: true, rows: [{ code: 'BP02', name: 'Printer', price: 650, stock: 25 }] });
+    expect(r.json().succeeded ?? r.json().ok ?? r.statusCode).toBeTruthy();
+    expect((await owner.get(`/api/products/${ids.BP02}`)).json().stock).toBe(25);
+  });
+});

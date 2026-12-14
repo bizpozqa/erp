@@ -109,4 +109,26 @@ export const P = {
   subscription: { view: 'core.subscription.view' },
   audit: { view: 'core.audit.view', export: 'core.audit.export' },
   loginHistory: { view: 'core.login_history.view' },
+  categories: masterPerms('categories'),
+  products: masterPerms('products'),
+  services: masterPerms('services'),
+  packages: masterPerms('packages'),
+  paymentTypes: {
+    view: 'core.payment_types.view',
+    create: 'core.payment_types.create',
+    edit: 'core.payment_types.edit',
+    delete: 'core.payment_types.delete',
+    export: 'core.payment_types.export',
+  },
 } as const;
+
+/** Master data (categories, products, services, packages): same five actions each. */
+function masterPerms<R extends string>(r: R) {
+  return {
+    view: `core.${r}.view`,
+    create: `core.${r}.create`,
+    edit: `core.${r}.edit`,
+    delete: `core.${r}.delete`,
+    export: `core.${r}.export`,
+  } as const;
+}

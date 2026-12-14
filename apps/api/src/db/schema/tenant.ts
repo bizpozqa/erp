@@ -7,7 +7,7 @@
  */
 import { sql } from 'drizzle-orm';
 import {
-  boolean, date, foreignKey, index, integer, jsonb, pgTable, primaryKey, text, unique, uniqueIndex, uuid,
+  boolean, date, foreignKey, index, integer, jsonb, numeric, pgTable, primaryKey, text, unique, uniqueIndex, uuid,
 } from 'drizzle-orm/pg-core';
 import { createdAt, deletedAt, id, ts, updatedAt } from './common';
 import { modules, permissions, subscriptionPlans } from './platform';
@@ -208,3 +208,107 @@ export const supportRequests = pgTable('support_requests', {
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 }, (t) => [index('support_requests_tenant_idx').on(t.tenantId, t.createdAt)]);
+
+/** Master data categories, picked from a list when creating products, services and packages. */
+export const categories = pgTable('categories', {
+  id: id(),
+  tenantId: uuid('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
+  name: text('name').notNull(),
+  /** 'all' | 'product' | 'service' | 'package': which lists offer this category. */
+  appliesTo: text('applies_to').notNull().default('all'),
+  description: text('description'),
+  status: text('status').notNull().default('active'),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+  deletedAt: deletedAt(),
+}, (t) => [
+  unique('categories_tenant_id_uq').on(t.tenantId, t.id),
+  uniqueIndex('categories_tenant_name_uq').on(t.tenantId, sql`lower(${t.name})`).where(sql`${t.deletedAt} is null`),
+]);
+
+/**
+ * Master data: products, services and packages share one table, told apart by `kind`
+ * ('product' | 'service' | 'package'). Codes are unique per company and kind.
+ */
+export const catalogItems = pgTable('catalog_items', {
+  id: id(),
+  tenantId: uuid('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
+  kind: text('kind').notNull(),
+  code: text('code').notNull(),
+  name: text('name').notNull(),
+  categoryId: uuid('category_id'),
+  description: text('description'),
+  /** Products: unit of measure, e.g. pcs, kg. */
+  unit: text('unit'),
+  price: numeric('price', { precision: 14, scale: 2 }).notNull().default('0'),
+  cost: numeric('cost', { precision: 14, scale: 2 }),
+  taxRate: numeric('tax_rate', { precision: 5, scale: 2 }).notNull().default('0'),
+  barcode: text('barcode'),
+  /** Services: how long the service takes. */
+  durationMinutes: integer('duration_minutes'),
+  /** Packages: how many days the package is valid for. */
+  validityDays: integer('validity_days'),
+  status: text('status').notNull().default('active'),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+  deletedAt: deletedAt(),
+}, (t) => [
+  unique('catalog_items_tenant_id_uq').on(t.tenantId, t.id),
+  uniqueIndex('catalog_items_tenant_kind_code_uq').on(t.tenantId, t.kind, sql`lower(${t.code})`).where(sql`${t.deletedAt} is null`),
+  index('catalog_items_tenant_kind_idx').on(t.tenantId, t.kind, t.status),
+  index('catalog_items_category_idx').on(t.categoryId),
+  foreignKey({ columns: [t.tenantId, t.categoryId], foreignColumns: [categories.tenantId, categories.id], name: 'catalog_items_category_fk' }),
+]);
+
+/** What a package contains: products and services with quantities. */
+export const packageItems = pgTable('package_items', {
+  tenantId: uuid('tenant_id').notNull(),
+  packageId: uuid('package_id').notNull(),
+  itemId: uuid('item_id').notNull(),
+  quantity: numeric('quantity', { precision: 12, scale: 3 }).notNull().default('1'),
+  position: integer('position').notNull().default(0),
+}, (t) => [
+  primaryKey({ columns: [t.packageId, t.itemId] }),
+  index('package_items_item_idx').on(t.itemId),
+  foreignKey({ columns: [t.tenantId, t.packageId], foreignColumns: [catalogItems.tenantId, catalogItems.id], name: 'package_items_package_fk' }).onDelete('cascade'),
+  foreignKey({ columns: [t.tenantId, t.itemId], foreignColumns: [catalogItems.tenantId, catalogItems.id], name: 'package_items_item_fk' }).onDelete('cascade'),
+]);
+
+/** How customers pay: cash, card, Fawran, … Picked from this list when taking payments. */
+export const paymentTypes = pgTable('payment_types', {
+  id: id(),
+  tenantId: uuid('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
+  name: text('name').notNull(),
+  code: text('code').notNull(),
+  /** 'cash' | 'card' | 'bank_transfer' | 'wallet' | 'cheque' | 'other' */
+  method: text('method').notNull().default('other'),
+  /** Ask for a reference (card slip, transfer number) when this type is used. */
+  requiresReference: boolean('requires_reference').notNull().default(false),
+  sortOrder: integer('sort_order').notNull().default(0),
+  description: text('description'),
+  status: text('status').notNull().default('active'),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+  deletedAt: deletedAt(),
+}, (t) => [
+  unique('payment_types_tenant_id_uq').on(t.tenantId, t.id),
+  uniqueIndex('payment_types_tenant_code_uq').on(t.tenantId, sql`lower(${t.code})`).where(sql`${t.deletedAt} is null`),
+  uniqueIndex('payment_types_tenant_name_uq').on(t.tenantId, sql`lower(${t.name})`).where(sql`${t.deletedAt} is null`),
+]);
+
+/**
+ * Stock on hand per product per branch. Kept simple until the Inventory module arrives:
+ * set in Masters > Products, reduced by POS sales. No row = stock not tracked.
+ */
+export const itemStock = pgTable('item_stock', {
+  tenantId: uuid('tenant_id').notNull(),
+  branchId: uuid('branch_id').notNull(),
+  itemId: uuid('item_id').notNull(),
+  quantity: numeric('quantity', { precision: 14, scale: 3 }).notNull().default('0'),
+  updatedAt: updatedAt(),
+}, (t) => [
+  primaryKey({ columns: [t.branchId, t.itemId] }),
+  index('item_stock_item_idx').on(t.tenantId, t.itemId),
+  foreignKey({ columns: [t.tenantId, t.branchId], foreignColumns: [branches.tenantId, branches.id], name: 'item_stock_branch_fk' }).onDelete('cascade'),
+  foreignKey({ columns: [t.tenantId, t.itemId], foreignColumns: [catalogItems.tenantId, catalogItems.id], name: 'item_stock_item_fk' }).onDelete('cascade'),
+]);

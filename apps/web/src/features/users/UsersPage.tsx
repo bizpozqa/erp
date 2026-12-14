@@ -1,18 +1,31 @@
-import { P } from '@biz/shared';
+import { P, USER_IMPORT_MAX_ROWS } from '@biz/shared';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus } from 'lucide-react';
+import { Plus, Trash2, Upload } from 'lucide-react';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Avatar, Badge, Button, Card, DataTable, Dropdown, EmptyState, FilterSelect, PageHeader, Pagination, StatusBadge, Toolbar, useConfirm } from '../../components/ui';
+import { Avatar, Badge, Button, Card, DataTable, Dropdown, EmptyState, FilterSelect, PageHeader, Pagination, SelectionBar, StatusBadge, Toolbar, toast, useConfirm } from '../../components/ui';
 import { api, type Page } from '../../lib/api';
 import { useAuth, useTenantMe } from '../../lib/auth';
 import { act } from '../../lib/form';
 import { fmtDateTime } from '../../lib/format';
 import { useListState } from '../../lib/hooks';
+import { BulkImportModal } from '../masters/BulkImportModal';
 import { ResetPasswordModal } from './ResetPasswordModal';
 import { UserFormModal, type UserRow } from './UserFormModal';
 
-export function UsersPage() {
+const USER_SHEET = [
+  { key: 'fullName', title: 'Full name', required: true, width: 24 },
+  { key: 'username', title: 'Username', required: true, width: 18 },
+  { key: 'email', title: 'Email', required: true, width: 26 },
+  { key: 'phone', title: 'Phone', width: 16 },
+  { key: 'password', title: 'Temporary password', required: true, width: 20 },
+  { key: 'roles', title: 'Roles', width: 20 },
+  { key: 'branches', title: 'Branches', width: 18 },
+  { key: 'status', title: 'Status', width: 10 },
+];
+
+/** `embedded`: shown as the Users tab of the Masters page, without its own page title. */
+export function UsersPage({ embedded = false }: { embedded?: boolean }) {
   const { can } = useAuth();
   const me = useTenantMe();
   const nav = useNavigate();
@@ -21,6 +34,35 @@ export function UsersPage() {
   const confirm = useConfirm();
   const [editing, setEditing] = useState<UserRow | null | undefined>(undefined);
   const [resetting, setResetting] = useState<UserRow | null>(null);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [importing, setImporting] = useState(false);
+  const canDelete = can(P.users.delete);
+  const deleteSelected = () => {
+    const ids = [...selected];
+    confirm.ask({
+      title: `Delete ${ids.length === 1 ? '1 user' : `${ids.length} users`}?`,
+      message: 'They will be removed and signed out. Their history stays in the logs.',
+      confirmLabel: 'Delete',
+      danger: true,
+      action: async () => {
+        try {
+          const r = await api.post<{ succeeded: number; failed: number; results: { index: number; ok: boolean; error?: string }[] }>('/api/users/bulk-delete', { ids });
+          if (r.failed) toast.error(`${r.succeeded} deleted, ${r.failed} not deleted: ${r.results.find((x) => !x.ok)?.error ?? ''}`);
+          else toast.success(`${r.succeeded} deleted`);
+          setSelected(new Set());
+        } catch (e) {
+          toast.error(e instanceof Error ? e.message : 'Delete failed.');
+        }
+        await reload();
+      },
+    });
+  };
+  const actions = (
+    <>
+      {can(P.users.create) && <Button variant="secondary" icon={<Upload className="h-4 w-4" />} onClick={() => setImporting(true)}>Bulk upload (Excel)</Button>}
+      {can(P.users.create) && <Button icon={<Plus className="h-4 w-4" />} onClick={() => setEditing(null)}>New user</Button>}
+    </>
+  );
   const roles = useQuery({ queryKey: ['roles'], queryFn: () => api.get('/api/roles'), enabled: can(P.roles.view) });
   const q = useQuery({
     queryKey: ['users', list.page, list.debouncedSearch, list.filters],
@@ -39,18 +81,24 @@ export function UsersPage() {
 
   return (
     <div>
-      <PageHeader
-        title="Users"
-        description={me.allBranches ? 'Everyone who can sign in to your company.' : 'Users in your branches.'}
-        actions={can(P.users.create) && <Button icon={<Plus className="h-4 w-4" />} onClick={() => setEditing(null)}>New user</Button>}
-      />
+      {embedded ? (
+        <div className="mb-3 flex flex-wrap justify-end gap-2">{actions}</div>
+      ) : (
+        <PageHeader title="Users" description={me.allBranches ? 'Everyone who can sign in to your company.' : 'Users in your branches.'} actions={actions} />
+      )}
       <Card padded={false}>
         <Toolbar search={list.search} onSearch={list.setSearch} placeholder="Search name, username or email">
           <FilterSelect label="Status" value={list.filters.status ?? ''} onChange={(v) => list.setFilter('status', v)} options={[{ value: 'active', label: 'Active' }, { value: 'inactive', label: 'Inactive' }, { value: 'locked', label: 'Locked' }]} />
           {roles.data && <FilterSelect label="Role" value={list.filters.roleId ?? ''} onChange={(v) => list.setFilter('roleId', v)} options={roles.data.items.map((r: any) => ({ value: r.id, label: r.name }))} />}
           {me.branches.length > 1 && <FilterSelect label="Branch" value={list.filters.branchId ?? ''} onChange={(v) => list.setFilter('branchId', v)} options={me.branches.map((b) => ({ value: b.id, label: b.name }))} />}
         </Toolbar>
+        {canDelete && (
+          <SelectionBar count={selected.size} onClear={() => setSelected(new Set())}>
+            <Button size="sm" variant="danger" icon={<Trash2 className="h-4 w-4" />} onClick={deleteSelected}>Delete selected</Button>
+          </SelectionBar>
+        )}
         <DataTable<UserRow>
+          selection={canDelete ? { selected, onChange: setSelected, canSelect: (u) => !u.isOwner && u.id !== me.user.id } : undefined}
           rows={q.data?.items}
           loading={q.isLoading}
           error={q.error}
@@ -94,6 +142,26 @@ export function UsersPage() {
       </Card>
       <UserFormModal open={editing !== undefined} user={editing} onClose={() => setEditing(undefined)} onSaved={reload} />
       <ResetPasswordModal user={resetting} onClose={() => setResetting(null)} />
+      <BulkImportModal
+        open={importing}
+        onClose={() => setImporting(false)}
+        onDone={reload}
+        config={{
+          noun: 'users',
+          endpoint: '/api/users/import',
+          columns: USER_SHEET,
+          examples: [
+            { fullName: 'Noor Hassan', username: 'noor', email: 'noor@example.com', phone: '+974 5555 0101', password: 'Welcome@2026', roles: 'Cashier', branches: me.branches[0]?.code ?? '', status: 'Active' },
+          ],
+          templateName: 'users-template.xlsx',
+          maxRows: USER_IMPORT_MAX_ROWS,
+          notes: [
+            'Roles: role names as shown in Roles & Permissions, separated by commas.',
+            `Branches: branch codes separated by commas${me.allBranches ? ', or "all" for every branch' : ''}.`,
+            'Each new user must change the temporary password at first sign-in.',
+          ],
+        }}
+      />
       {confirm.dialog}
     </div>
   );

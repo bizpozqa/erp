@@ -1,0 +1,83 @@
+/**
+ * POS Billing tables. A sale belongs to a company and a branch. Item names, prices, staff
+ * and payment type are copied onto the sale so receipts never change when masters change.
+ */
+import { foreignKey, index, integer, numeric, pgTable, text, unique, uuid } from 'drizzle-orm/pg-core';
+import { createdAt, id } from './common';
+import { branches, catalogItems, paymentTypes, tenants, users } from './tenant';
+
+export const posSales = pgTable('pos_sales', {
+  id: id(),
+  tenantId: uuid('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
+  branchId: uuid('branch_id').notNull(),
+  /** Running number per company; shown as INV-000001. */
+  number: integer('number').notNull(),
+  cashierUserId: uuid('cashier_user_id').notNull(),
+  cashierName: text('cashier_name').notNull(),
+  subtotal: numeric('subtotal', { precision: 14, scale: 2 }).notNull(),
+  /** 'percent' | 'amount' | null */
+  discountType: text('discount_type'),
+  discountValue: numeric('discount_value', { precision: 14, scale: 2 }),
+  discountAmount: numeric('discount_amount', { precision: 14, scale: 2 }).notNull().default('0'),
+  total: numeric('total', { precision: 14, scale: 2 }).notNull(),
+  paymentTypeId: uuid('payment_type_id').notNull(),
+  paymentTypeName: text('payment_type_name').notNull(),
+  paymentReference: text('payment_reference'),
+  /** Tip on top of the bill, optionally for one staff member (null = shared). */
+  tipAmount: numeric('tip_amount', { precision: 14, scale: 2 }).notNull().default('0'),
+  tipStaffUserId: uuid('tip_staff_user_id'),
+  tipStaffName: text('tip_staff_name'),
+  amountReceived: numeric('amount_received', { precision: 14, scale: 2 }),
+  changeDue: numeric('change_due', { precision: 14, scale: 2 }),
+  status: text('status').notNull().default('completed'),
+  notes: text('notes'),
+  createdAt: createdAt(),
+}, (t) => [
+  unique('pos_sales_tenant_id_uq').on(t.tenantId, t.id),
+  unique('pos_sales_tenant_number_uq').on(t.tenantId, t.number),
+  index('pos_sales_branch_created_idx').on(t.tenantId, t.branchId, t.createdAt),
+  foreignKey({ columns: [t.tenantId, t.branchId], foreignColumns: [branches.tenantId, branches.id], name: 'pos_sales_branch_fk' }),
+  foreignKey({ columns: [t.tenantId, t.cashierUserId], foreignColumns: [users.tenantId, users.id], name: 'pos_sales_cashier_fk' }),
+  foreignKey({ columns: [t.tenantId, t.paymentTypeId], foreignColumns: [paymentTypes.tenantId, paymentTypes.id], name: 'pos_sales_payment_type_fk' }),
+  foreignKey({ columns: [t.tenantId, t.tipStaffUserId], foreignColumns: [users.tenantId, users.id], name: 'pos_sales_tip_staff_fk' }),
+]);
+
+export const posSaleItems = pgTable('pos_sale_items', {
+  id: id(),
+  tenantId: uuid('tenant_id').notNull(),
+  saleId: uuid('sale_id').notNull(),
+  itemId: uuid('item_id').notNull(),
+  kind: text('kind').notNull(),
+  code: text('code').notNull(),
+  name: text('name').notNull(),
+  unitPrice: numeric('unit_price', { precision: 14, scale: 2 }).notNull(),
+  quantity: numeric('quantity', { precision: 12, scale: 3 }).notNull(),
+  lineTotal: numeric('line_total', { precision: 14, scale: 2 }).notNull(),
+  staffUserId: uuid('staff_user_id'),
+  staffName: text('staff_name'),
+  position: integer('position').notNull().default(0),
+}, (t) => [
+  index('pos_sale_items_sale_idx').on(t.saleId),
+  index('pos_sale_items_staff_idx').on(t.tenantId, t.staffUserId),
+  foreignKey({ columns: [t.tenantId, t.saleId], foreignColumns: [posSales.tenantId, posSales.id], name: 'pos_sale_items_sale_fk' }).onDelete('cascade'),
+  foreignKey({ columns: [t.tenantId, t.itemId], foreignColumns: [catalogItems.tenantId, catalogItems.id], name: 'pos_sale_items_item_fk' }),
+  foreignKey({ columns: [t.tenantId, t.staffUserId], foreignColumns: [users.tenantId, users.id], name: 'pos_sale_items_staff_fk' }),
+]);
+
+/** Each payment of a sale; a bill can be split, e.g. 60 cash + 40 card. */
+export const posSalePayments = pgTable('pos_sale_payments', {
+  id: id(),
+  tenantId: uuid('tenant_id').notNull(),
+  saleId: uuid('sale_id').notNull(),
+  paymentTypeId: uuid('payment_type_id').notNull(),
+  paymentTypeName: text('payment_type_name').notNull(),
+  method: text('method').notNull(),
+  amount: numeric('amount', { precision: 14, scale: 2 }).notNull(),
+  reference: text('reference'),
+  position: integer('position').notNull().default(0),
+}, (t) => [
+  index('pos_sale_payments_sale_idx').on(t.saleId),
+  index('pos_sale_payments_type_idx').on(t.tenantId, t.paymentTypeId),
+  foreignKey({ columns: [t.tenantId, t.saleId], foreignColumns: [posSales.tenantId, posSales.id], name: 'pos_sale_payments_sale_fk' }).onDelete('cascade'),
+  foreignKey({ columns: [t.tenantId, t.paymentTypeId], foreignColumns: [paymentTypes.tenantId, paymentTypes.id], name: 'pos_sale_payments_type_fk' }),
+]);

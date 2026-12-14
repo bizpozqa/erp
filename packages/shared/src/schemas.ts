@@ -180,3 +180,152 @@ export const platformSettingsSchema = z.object({
   allowSelfSignup: z.boolean(),
   maintenanceMessage: optionalText(500),
 });
+
+// ---- Master data: products, services, packages ---------------------------------------------
+
+export const CATALOG_KINDS = ['product', 'service', 'package'] as const;
+export type CatalogKind = (typeof CATALOG_KINDS)[number];
+export const CATEGORY_APPLIES_TO = ['all', ...CATALOG_KINDS] as const;
+
+export const categorySchema = z.object({
+  name: z.string().trim().min(2).max(100),
+  /** Which lists offer the category: all, or only products / services / packages. */
+  appliesTo: z.enum(CATEGORY_APPLIES_TO).default('all'),
+  description: optionalText(1000),
+  status: z.enum(['active', 'inactive']).default('active'),
+});
+
+const money = z.coerce.number({ error: 'Must be a number' }).min(0, 'Cannot be negative').max(100_000_000).transform((v) => Math.round(v * 100) / 100);
+const blankToNull = (v: unknown) => (v === '' || v === undefined ? null : v);
+const optionalMoney = z.preprocess(blankToNull, money.nullable()).optional().transform((v) => v ?? null);
+const optionalInt = (max: number) =>
+  z.preprocess(blankToNull, z.coerce.number({ error: 'Must be a number' }).int('Whole number').min(0).max(max).nullable()).optional().transform((v) => v ?? null);
+
+export const packageComponentSchema = z.object({
+  /** Code of a product or service of this company. */
+  code: z.string().trim().min(1).max(32),
+  quantity: z.coerce.number().positive('Must be more than 0').max(100_000).default(1),
+});
+
+/** One product, service or package. Fields that do not apply to a kind are ignored. */
+export const catalogItemSchema = z.object({
+  code,
+  name: z.string().trim().min(2).max(200),
+  /** A category of this company (see categorySchema); empty = none. */
+  categoryId: z.preprocess(blankToNull, z.string().uuid('Choose a category from the list').nullable()).optional().transform((v) => v ?? null),
+  description: optionalText(2000),
+  unit: optionalText(30),
+  price: money,
+  cost: optionalMoney,
+  taxRate: z.preprocess(blankToNull, z.coerce.number({ error: 'Must be a number' }).min(0).max(100).nullable()).optional().transform((v) => v ?? 0),
+  barcode: optionalText(64),
+  durationMinutes: optionalInt(100_000),
+  validityDays: optionalInt(36_500),
+  status: z.enum(['active', 'inactive']).default('active'),
+  components: z.array(packageComponentSchema).max(200).default([]),
+  /**
+   * Products only: stock on hand in the user's current branch. Empty = leave as it is
+   * (a product with no stock set is not tracked and shows no stock in POS).
+   */
+  stock: z
+    .preprocess(blankToNull, z.coerce.number({ error: 'Must be a number' }).min(-1_000_000).max(1_000_000_000).nullable())
+    .optional()
+    .transform((v) => (v === undefined || v === null ? null : Math.round(v * 1000) / 1000)),
+});
+export type CatalogItemInput = z.input<typeof catalogItemSchema>;
+
+/** Bulk delete: up to 500 records at a time. */
+export const bulkIdsSchema = z.object({ ids: z.array(z.string().uuid()).min(1).max(500) });
+
+/** Bulk import: rows are validated one by one on the server, so they arrive untyped. */
+export const bulkImportSchema = z.object({
+  rows: z.array(z.record(z.string(), z.unknown())).min(1).max(1000),
+  /** true: check every row and report, but save nothing. */
+  dryRun: z.boolean().default(false),
+});
+export const USER_IMPORT_MAX_ROWS = 200;
+
+/**
+ * Parses "BP01:1; SV01:2" (or "BP01*1, SV01") into package components.
+ * Separators: ; , or new line. Quantity defaults to 1.
+ */
+export function parseComponents(text: string): { code: string; quantity: number }[] {
+  return text
+    .split(/[;,\n]+/)
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .map((p) => {
+      const m = p.match(/^(.+?)\s*(?:[:×*]\s*([\d.]+))?$/);
+      return { code: (m?.[1] ?? p).trim(), quantity: m?.[2] ? Number(m[2]) : 1 };
+    });
+}
+export function formatComponents(items: { code: string; quantity: number | string }[]): string {
+  return items.map((c) => `${c.code}:${Number(c.quantity)}`).join('; ');
+}
+
+// ---- Payment types ---------------------------------------------------------------------------
+
+export const PAYMENT_METHODS = ['cash', 'card', 'bank_transfer', 'wallet', 'cheque', 'other'] as const;
+export const PAYMENT_METHOD_LABELS: Record<(typeof PAYMENT_METHODS)[number], string> = {
+  cash: 'Cash', card: 'Card', bank_transfer: 'Bank transfer', wallet: 'Mobile wallet', cheque: 'Cheque', other: 'Other',
+};
+/** Default payment types every new company starts with. */
+export const DEFAULT_PAYMENT_TYPES = [
+  { name: 'Cash', code: 'CASH', method: 'cash', requiresReference: false, sortOrder: 1, description: null },
+  { name: 'Card', code: 'CARD', method: 'card', requiresReference: false, sortOrder: 2, description: 'Debit or credit card' },
+  { name: 'Fawran', code: 'FAWRAN', method: 'bank_transfer', requiresReference: true, sortOrder: 3, description: 'Instant bank transfer (QCB Fawran)' },
+] as const;
+
+const yesNo = z.preprocess((v) => {
+  if (typeof v === 'string') {
+    const t = v.trim().toLowerCase();
+    if (['yes', 'y', 'true', '1'].includes(t)) return true;
+    if (['no', 'n', 'false', '0', ''].includes(t)) return false;
+  }
+  if (v === undefined || v === null) return false;
+  return v;
+}, z.boolean({ error: 'Use Yes or No' }));
+
+export const paymentTypeSchema = z.object({
+  name: z.string().trim().min(2).max(100),
+  code,
+  method: z.enum(PAYMENT_METHODS).default('other'),
+  requiresReference: yesNo.optional().transform((v) => v ?? false),
+  sortOrder: z.preprocess(blankToNull, z.coerce.number({ error: 'Must be a number' }).int().min(0).max(9999).nullable()).optional().transform((v) => v ?? 0),
+  description: optionalText(500),
+  status: z.enum(['active', 'inactive']).default('active'),
+});
+
+// ---- POS sales -------------------------------------------------------------------------------
+
+export const posSaleSchema = z.object({
+  items: z
+    .array(z.object({
+      itemId: z.string().uuid(),
+      quantity: z.coerce.number().positive('Must be more than 0').max(100_000),
+      /** Staff member for the line (required for services and packages). */
+      staffUserId: z.string().uuid().optional().nullable(),
+    }))
+    .min(1, 'The cart is empty.')
+    .max(500),
+  discount: z
+    .object({ type: z.enum(['percent', 'amount']), value: z.coerce.number().min(0).max(100_000_000) })
+    .optional()
+    .nullable(),
+  /** Optional tip on top of the bill; staffUserId null = shared by all staff. */
+  tip: z
+    .object({ amount: z.coerce.number().min(0).max(100_000_000), staffUserId: z.string().uuid().optional().nullable() })
+    .optional()
+    .nullable(),
+  /** One or more payments, e.g. 60 cash + 40 card. Only cash may go over the bill (change). */
+  payments: z
+    .array(z.object({
+      paymentTypeId: z.string().uuid('Choose a payment type'),
+      amount: z.coerce.number().positive('Must be more than 0').max(100_000_000),
+      reference: optionalText(100),
+    }))
+    .min(1, 'Add at least one payment.')
+    .max(10),
+  notes: optionalText(500),
+});
+export type PosSaleInput = z.input<typeof posSaleSchema>;

@@ -15,6 +15,41 @@
       "when": 1795896030330,
       "tag": "0001_security",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797269563360,
+      "tag": "0002_masters",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797270143350,
+      "tag": "0003_payment_types",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797271344437,
+      "tag": "0004_pos_sales",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797272067567,
+      "tag": "0005_pos_tips_split_payments",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797272562742,
+      "tag": "0006_item_stock",
+      "breakpoints": true
     }
   ]
 }

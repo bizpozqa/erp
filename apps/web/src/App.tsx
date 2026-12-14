@@ -16,9 +16,11 @@ import { BranchDetailPage } from './features/branches/BranchDetailPage';
 import { BranchesPage } from './features/branches/BranchesPage';
 import { CompanyProfilePage } from './features/company/CompanyProfilePage';
 import { DashboardPage } from './features/dashboard/DashboardPage';
+import { MasterDataPage } from './features/masters/MasterDataPage';
 import { ModuleConfigPage } from './features/modules/ModuleConfigPage';
 import { ModuleOverviewPage } from './features/modules/ModuleOverviewPage';
 import { ModulePlaceholderPage } from './features/modules/ModulePlaceholderPage';
+import { PosPage } from './features/pos/PosPage';
 import { PlatformAuditPage } from './features/platform/PlatformAuditPage';
 import { PlatformDashboardPage } from './features/platform/PlatformDashboardPage';
 import { GlobalUsersPage } from './features/platform/GlobalUsersPage';
@@ -117,8 +119,11 @@ export function App() {
         <Route path="access/users/:id" element={<Guard perm={P.users.view}><UserDetailPage /></Guard>} />
         <Route path="access/roles" element={<Guard perm={P.roles.view}><RolesPage /></Guard>} />
         <Route path="access/roles/:id" element={<Guard perm={P.roles.view}><RoleEditorPage /></Guard>} />
+        <Route path="masters" element={<MasterDataPage />} />
+        <Route path="masters/:tab" element={<MasterDataPage />} />
         <Route path="modules" element={<Guard perm={P.modules.view}><ModuleOverviewPage /></Guard>} />
         <Route path="modules/configuration" element={<Guard perm={P.modules.configure}><ModuleConfigPage /></Guard>} />
+        <Route path="apps/pos" element={<PosPage />} />
         <Route path="apps/:key" element={<ModulePlaceholderPage />} />
         <Route path="settings/general" element={<Guard perm={P.settingsGeneral.view}><GeneralSettingsPage /></Guard>} />
         <Route path="settings/localization" element={<Guard perm={P.settingsLocalization.view}><LocalizationSettingsPage /></Guard>} />
