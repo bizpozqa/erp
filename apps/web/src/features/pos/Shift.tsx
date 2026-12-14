@@ -21,7 +21,7 @@ export function useShift() {
   const me = useTenantMe();
   return useQuery({
     queryKey: ['pos', 'shift', me.activeBranchId],
-    queryFn: () => api.get<{ shift: ShiftInfo | null }>('/api/pos/shift'),
+    queryFn: () => api.get<{ shift: ShiftInfo | null; required: boolean }>('/api/pos/shift'),
     enabled: !!me.activeBranchId,
   });
 }

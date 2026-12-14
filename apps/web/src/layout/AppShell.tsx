@@ -30,17 +30,17 @@ export function AppShell() {
   const { logout } = useAuth();
   const nav = useNavigate();
   const [open, setOpen] = useState(false);
-  // Full-screen work pages (the POS till) hide the menu; the menu button brings it back.
+  // The menu is always hidden and slides in from the menu button. The POS till also gets a tighter layout.
   const focus = useLocation().pathname.startsWith('/apps/pos');
   return (
     <div className="min-h-screen">
-      <Sidebar items={me.navigation} open={open} overlay={focus} onClose={() => setOpen(false)} header={<CompanyMark name={me.tenant.name} logoUrl={me.tenant.logoUrl} />} />
-      <div className={focus ? undefined : 'lg:pl-64'}>
+      <Sidebar items={me.navigation} open={open} overlay onClose={() => setOpen(false)} header={<CompanyMark name={me.tenant.name} logoUrl={me.tenant.logoUrl} />} />
+      <div>
         <header className={clsx('sticky top-0 z-20 flex items-center gap-2 border-b border-slate-200 bg-white/95 px-4 backdrop-blur sm:gap-3 sm:px-6', focus ? 'h-14' : 'h-16')}>
-          <button className={clsx('-ml-1 rounded-lg p-2 text-slate-500 hover:bg-slate-100', !focus && 'lg:hidden')} onClick={() => setOpen(true)} aria-label="Open menu">
+          <button className="-ml-1 rounded-lg p-2 text-slate-500 hover:bg-slate-100" onClick={() => setOpen(true)} aria-label="Open menu">
             <Menu className="h-5 w-5" />
           </button>
-          {focus ? <span className="hidden truncate text-sm font-semibold text-slate-800 sm:inline">POS Billing</span> : <span className="hidden truncate text-sm font-medium text-slate-500 md:inline lg:hidden">{me.tenant.name}</span>}
+          {focus ? <span className="hidden truncate text-sm font-semibold text-slate-800 sm:inline">POS Billing</span> : <span className="hidden truncate text-sm font-semibold text-slate-800 md:inline">{me.tenant.name}</span>}
           <BranchSelector />
           {focus && <DayCloseButton />}
           <div className="ml-auto flex items-center gap-1 sm:gap-2">

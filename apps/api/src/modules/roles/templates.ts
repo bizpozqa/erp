@@ -42,7 +42,7 @@ export const ROLE_TEMPLATES: { name: string; description: string; permissions: s
     description: 'Oversees staff in a branch.',
     permissions: [P.dashboard.view, P.branches.view, P.users.view, 'pos.module.view', 'inventory.module.view'],
   },
-  { name: 'Cashier', description: 'Counter billing staff.', permissions: [P.products.view, P.services.view, P.packages.view, P.paymentTypes.view, 'pos.module.view'] },
+  { name: 'Cashier', description: 'Counter billing staff.', permissions: [P.products.view, P.services.view, P.packages.view, P.paymentTypes.view, 'pos.module.view', 'pos.shift.required'] },
   { name: 'Accountant', description: 'Finance and accounts staff.', permissions: [P.dashboard.view, P.company.view, P.subscription.view, P.paymentTypes.view, 'accounting.module.view'] },
   { name: 'Inventory Staff', description: 'Stock and warehouse staff.', permissions: [P.dashboard.view, P.categories.view, P.products.view, P.products.create, P.products.edit, 'inventory.module.view'] },
 ];

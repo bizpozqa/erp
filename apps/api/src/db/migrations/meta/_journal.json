@@ -71,6 +71,13 @@
       "when": 1797278929123,
       "tag": "0009_staff_commission",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797280428289,
+      "tag": "0010_cashier_shifts_only",
+      "breakpoints": true
     }
   ]
 }

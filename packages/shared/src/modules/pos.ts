@@ -7,6 +7,8 @@ export const POS = {
   salesView: 'pos.sales.view',
   discount: 'pos.sales.discount',
   reports: 'pos.reports.view',
+  /** Must press Day Open before selling and Close at the end (cashier shift). Never applies to the company owner. */
+  shift: 'pos.shift.required',
 } as const;
 
 export const posModule: ModuleManifest = {
@@ -23,6 +25,7 @@ export const posModule: ModuleManifest = {
     // Kept as `pos.module.view` so roles that already open POS keep working: it lets staff sell.
     { key: POS.open, module: 'pos', resource: 'module', action: 'view', group: 'POS Billing', label: 'Open POS billing and make sales' },
     ...resourcePermissions('pos', 'sales', 'POS sales', ['view'], { discount: 'Give discounts at checkout' }),
+    { key: POS.shift, module: 'pos', resource: 'shift', action: 'required', group: 'POS Billing', label: 'Works in shifts: must Day Open before selling and Close at the end', special: true },
     { key: POS.reports, module: 'pos', resource: 'reports', action: 'view', group: 'Reports', label: 'View sales reports and analysis' },
   ],
   navigation: [{ key: 'pos', label: 'POS Billing', path: '/apps/pos', icon: 'ShoppingCart', permission: POS.open }],
@@ -36,6 +39,7 @@ export const posModule: ModuleManifest = {
         { key: 'report-staff', label: 'Staff wise Sales Report', path: '/reports/staff', permission: POS.reports },
         { key: 'report-analysis', label: 'Sales Analysis', path: '/reports/analysis', permission: POS.reports },
         { key: 'report-commission', label: 'Staff Commission Report', path: '/reports/commission', permission: POS.reports },
+        { key: 'report-shifts', label: 'Shift Report', path: '/reports/shifts', permission: POS.reports },
       ],
     },
   ],

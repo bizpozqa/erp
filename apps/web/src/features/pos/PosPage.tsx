@@ -82,7 +82,8 @@ export function PosPage() {
   if (q.isLoading || shift.isLoading) return <Spinner />;
   if (q.error) return <ErrorState error={q.error} onRetry={q.refetch} />;
 
-  const dayOpen = !!shift.data?.shift;
+  // Only users who work in shifts (cashiers) must Day Open; everyone else sells straight away.
+  const dayOpen = !shift.data?.required || !!shift.data?.shift;
   return (
     <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
       {!dayOpen && <DayOpenScreen />}

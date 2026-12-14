@@ -39,6 +39,9 @@ function staffOfBranch(tx: Tx, a: TenantUserContext, branchId: string) {
 
 type Shift = typeof posShifts.$inferSelect;
 
+/** Only users whose role works in shifts (Cashier) must Day Open; the owner never does. */
+const needsShift = (a: TenantUserContext) => !a.user.isOwner && a.permissions.has(POS.shift);
+
 /** The user's open shift at this branch, if any. */
 async function openShift(tx: Tx, a: TenantUserContext, branchId: string): Promise<Shift | null> {
   const [sh] = await tx.select().from(posShifts)
@@ -104,12 +107,14 @@ export default async function posRoutes(app: FastifyInstance) {
     const a = userCtx(req);
     return withTenant(a.tenantId, async (tx) => {
       const branchId = await activeBranch(tx, a);
-      return { shift: await openShift(tx, a, branchId), serverTime: new Date() };
+      const required = needsShift(a);
+      return { shift: required ? await openShift(tx, a, branchId) : null, required, serverTime: new Date() };
     });
   });
 
   app.post('/shift/open', { preHandler: [requirePermission(POS.open)] }, async (req, reply) => {
     const a = userCtx(req);
+    if (!needsShift(a)) throw badRequest('Your role does not work in shifts: you can sell without Day Open.');
     const sh = await withTenant(a.tenantId, async (tx) => {
       const branchId = await activeBranch(tx, a);
       const existing = await openShift(tx, a, branchId);
@@ -186,8 +191,12 @@ export default async function posRoutes(app: FastifyInstance) {
     const sale = await withTenant(a.tenantId, async (tx) => {
       const branchId = await activeBranch(tx, a);
       // Sales belong to the cashier's open day (Day Open → Close).
-      const shift = await openShift(tx, a, branchId);
-      if (!shift) throw badRequest('Open the day first (Day Open).', { code: 'DAY_NOT_OPEN' });
+      // Others sell straight away and their sales count on today's date in the branch's time zone.
+      const shift = needsShift(a) ? await openShift(tx, a, branchId) : null;
+      if (!shift && needsShift(a)) throw badRequest('Open the day first (Day Open).', { code: 'DAY_NOT_OPEN' });
+      const businessDate = shift?.businessDate ?? (await tx
+        .select({ day: sql<string>`(now() at time zone coalesce(${branches.timezone}, ${tenants.timezone}, 'UTC'))::date::text` })
+        .from(branches).innerJoin(tenants, eq(tenants.id, branches.tenantId)).where(eq(branches.id, branchId)))[0]!.day;
 
       const ids = [...new Set(body.items.map((i) => i.itemId))];
       const found = await tx
@@ -286,7 +295,7 @@ export default async function posRoutes(app: FastifyInstance) {
           paymentTypeId: first.paymentTypeId, paymentTypeName: [...new Set(pays.map((p) => p.paymentTypeName))].join(' + '),
           paymentReference: pays.length === 1 ? first.reference : null,
           amountReceived: paid.toFixed(2), changeDue: change.toFixed(2),
-          notes: body.notes ?? null, shiftId: shift.id, businessDate: shift.businessDate,
+          notes: body.notes ?? null, shiftId: shift?.id ?? null, businessDate,
         })
         .returning();
       await tx.insert(posSaleItems).values(priced.map((l) => ({ ...l, saleId: s.id })));

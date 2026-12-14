@@ -24,16 +24,22 @@ beforeAll(async () => {
 });
 
 describe('Day open', () => {
-  it('sales need an open day', async () => {
-    expect((await owner.get('/api/pos/shift')).json().shift).toBe(null);
-    const r = await owner.post('/api/pos/sales', { items: [{ itemId: ids.BP02, quantity: 1 }], payments: [{ paymentTypeId: pay.CASH, amount: 650 }] });
+  it('only cashiers work in shifts; the owner sells straight away', async () => {
+    const st = (await owner.get('/api/pos/shift')).json();
+    expect(st).toMatchObject({ shift: null, required: false });
+    expect((await owner.post('/api/pos/shift/open')).statusCode).toBe(400);
+    const sold = await owner.post('/api/pos/sales', { items: [{ itemId: ids.BP02, quantity: 1 }], payments: [{ paymentTypeId: pay.CASH, amount: 650 }] });
+    expect(sold.statusCode).toBe(201);
+    expect(sold.json().shiftId).toBe(null);
+    expect(sold.json().businessDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  });
+
+  it('a cashier must Day Open before selling', async () => {
+    const cashier = api(app, await login(app, 'ACME', 'acme.cashier'));
+    expect((await cashier.get('/api/pos/shift')).json()).toMatchObject({ shift: null, required: true });
+    const r = await cashier.post('/api/pos/sales', { items: [{ itemId: ids.BP02, quantity: 1 }], payments: [{ paymentTypeId: pay.CASH, amount: 650 }] });
     expect(r.statusCode).toBe(400);
     expect(r.json().error.message).toContain('Day Open');
-    const o = await owner.post('/api/pos/shift/open');
-    expect(o.statusCode).toBe(201);
-    expect(o.json().shift.businessDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
-    // Opening again returns the same day
-    expect((await owner.post('/api/pos/shift/open')).json().shift.id).toBe(o.json().shift.id);
   });
 });
 afterAll(async () => {
@@ -64,7 +70,7 @@ describe('POS sale', () => {
     });
     expect(r.statusCode).toBe(201);
     const s = r.json();
-    expect(s.invoiceNo).toBe('INV-000001');
+    expect(s.invoiceNo).toBe('INV-000002'); // INV-000001 is the owner's sale in 'Day open'
     expect(s.subtotal).toBe('1550.00');
     expect(s.discountAmount).toBe('155.00');
     expect(s.total).toBe('1395.00');
@@ -73,7 +79,7 @@ describe('POS sale', () => {
     expect(s.items[1].staffName).toBe('Dana Downtown');
     expect((await owner.post('/api/pos/sales', { items: [{ itemId: ids.PK01, quantity: 1 }], payments: [{ paymentTypeId: pay.CASH, amount: 3000 }] })).statusCode).toBe(400);
     const r2 = await owner.post('/api/pos/sales', { items: [{ itemId: ids.PK01, quantity: 1, staffUserId: seed.acme.users.bmDowntown }], discount: { type: 'amount', value: 100 }, payments: [{ paymentTypeId: pay.FAWRAN, amount: 2900, reference: 'FW123' }] });
-    expect(r2.json().invoiceNo).toBe('INV-000002');
+    expect(r2.json().invoiceNo).toBe('INV-000003');
     expect(r2.json().total).toBe('2900.00');
   });
 
