@@ -17,22 +17,50 @@ afterAll(async () => {
   await pool.end();
 });
 
+let hardware: string;
+let training: string;
+
+describe('categories', () => {
+  it('creates categories and lists them per kind', async () => {
+    const h = await owner.post('/api/categories', { name: 'Hardware', appliesTo: 'product' });
+    expect(h.statusCode).toBe(201);
+    hardware = h.json().id;
+    training = (await owner.post('/api/categories', { name: 'Training', appliesTo: 'service' })).json().id;
+    await owner.post('/api/categories', { name: 'General' });
+    expect((await owner.post('/api/categories', { name: 'hardware' })).statusCode).toBe(409);
+    const forProducts = (await owner.get('/api/categories?for=product')).json().items.map((c: any) => c.name);
+    expect(forProducts).toEqual(['General', 'Hardware']);
+  });
+
+  it('imports categories from Excel rows', async () => {
+    const r = (await owner.post('/api/categories/import', { rows: [{ name: 'Bundles', appliesTo: 'Packages' }, { name: 'Odd', appliesTo: 'Cars' }] })).json();
+    expect(r.results.map((x: any) => x.ok)).toEqual([true, false]);
+  });
+});
+
 describe('products', () => {
   let id: string;
   it('creates, lists, searches and edits a product', async () => {
-    const res = await owner.post('/api/products', { code: 'BP01', name: 'POS terminal', category: 'Hardware', unit: 'pcs', price: '2450.5', durationMinutes: 30 });
+    expect((await owner.post('/api/products', { code: 'BPX', name: 'Wrong category', categoryId: training, price: 1 })).statusCode).toBe(400);
+    const res = await owner.post('/api/products', { code: 'BP01', name: 'POS terminal', categoryId: hardware, unit: 'pcs', price: '2450.5', durationMinutes: 30 });
     expect(res.statusCode).toBe(201);
     id = res.json().id;
     expect(res.json().price).toBe('2450.50');
     expect(res.json().durationMinutes).toBeNull(); // not a product field
     expect((await owner.post('/api/products', { code: 'bp01', name: 'Duplicate', price: 1 })).statusCode).toBe(409);
-    await owner.post('/api/products', { code: 'BP02', name: 'Receipt printer', category: 'Hardware', price: 650 });
+    await owner.post('/api/products', { code: 'BP02', name: 'Receipt printer', categoryId: hardware, price: 650 });
     const found = (await owner.get('/api/products?search=printer')).json();
     expect(found.items.map((i: any) => i.code)).toEqual(['BP02']);
-    const upd = await owner.put(`/api/products/${id}`, { code: 'BP01', name: 'POS terminal 15in', price: 2400 });
+    const upd = await owner.put(`/api/products/${id}`, { code: 'BP01', name: 'POS terminal 15in', categoryId: hardware, price: 2400 });
     expect(upd.statusCode).toBe(200);
     expect(upd.json().name).toBe('POS terminal 15in');
-    expect((await owner.get('/api/products/categories')).json().items).toEqual(['Hardware']);
+    expect((await owner.get(`/api/products?categoryId=${hardware}`)).json().total).toBe(2);
+    expect((await owner.get('/api/products?search=hardware')).json().items[0].category).toBe('Hardware');
+    const cats = (await owner.get('/api/categories?search=Hardware')).json().items;
+    expect(cats[0].itemCount).toBe(2);
+    const del = await owner.del(`/api/categories/${hardware}`);
+    expect(del.statusCode).toBe(409);
+    expect((await owner.put(`/api/categories/${hardware}`, { name: 'Hardware', appliesTo: 'service' })).statusCode).toBe(409);
   });
 
   it('keeps product codes separate from service codes', async () => {
@@ -101,16 +129,18 @@ describe('bulk delete', () => {
 
 describe('Excel import', () => {
   const rows = [
-    { code: 'IMP1', name: 'Imported one', category: 'Hardware', price: 10, status: 'Active' },
+    { code: 'IMP1', name: 'Imported one', category: 'hardware', price: 10, status: 'Active' },
     { code: 'IMP2', name: 'Imported two', price: 'abc' },
     { code: 'IMP1', name: 'Duplicate in file', price: 5 },
     { code: 'IMP3', name: 'Imported three', price: '12.5', taxRate: 5 },
+    { code: 'IMP4', name: 'Unknown category', category: 'Cars', price: 1 },
   ];
 
   it('dry run checks every row and saves nothing', async () => {
     const r = (await owner.post('/api/products/import', { rows, dryRun: true })).json();
     expect(r.dryRun).toBe(true);
-    expect(r.results.map((x: any) => x.ok)).toEqual([true, false, false, true]);
+    expect(r.results.map((x: any) => x.ok)).toEqual([true, false, false, true, false]);
+    expect(r.results[4].error).toContain('Cars');
     expect(r.results[1].error).toMatch(/price/);
     expect((await owner.get('/api/products?search=IMP')).json().total).toBe(0);
   });
@@ -118,7 +148,8 @@ describe('Excel import', () => {
   it('imports the good rows and skips the bad ones', async () => {
     const r = (await owner.post('/api/products/import', { rows })).json();
     expect(r.created).toBe(2);
-    expect(r.failed).toBe(2);
+    expect(r.failed).toBe(3);
+    expect((await owner.get('/api/products?search=IMP1')).json().items[0].category).toBe('Hardware');
     expect((await owner.get('/api/products?search=IMP')).json().total).toBe(2);
   });
 

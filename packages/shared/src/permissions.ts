@@ -109,12 +109,13 @@ export const P = {
   subscription: { view: 'core.subscription.view' },
   audit: { view: 'core.audit.view', export: 'core.audit.export' },
   loginHistory: { view: 'core.login_history.view' },
+  categories: masterPerms('categories'),
   products: masterPerms('products'),
   services: masterPerms('services'),
   packages: masterPerms('packages'),
 } as const;
 
-/** Master data (products, services, packages): same five actions each. */
+/** Master data (categories, products, services, packages): same five actions each. */
 function masterPerms<R extends string>(r: R) {
   return {
     view: `core.${r}.view`,

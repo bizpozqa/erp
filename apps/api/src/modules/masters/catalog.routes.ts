@@ -18,7 +18,7 @@ import { badRequest, conflict, notFound } from '../../core/errors';
 import { idParam, parse } from '../../core/validate';
 import { requirePermission, userCtx } from '../../plugins/guards';
 
-const { catalogItems, packageItems } = schema;
+const { catalogItems, packageItems, categories } = schema;
 
 const META: Record<CatalogKind, { label: string; perms: Record<'view' | 'create' | 'edit' | 'delete' | 'export', string> }> = {
   product: { label: 'Product', perms: P.products },
@@ -26,7 +26,7 @@ const META: Record<CatalogKind, { label: string; perms: Record<'view' | 'create'
   package: { label: 'Package', perms: P.packages },
 };
 
-const listQuery = paginationQuery.extend({ category: z.string().trim().max(100).optional() });
+const listQuery = paginationQuery.extend({ categoryId: z.string().uuid().optional() });
 const importBody = bulkImportSchema.extend({ updateExisting: z.boolean().default(false) });
 
 type Item = typeof catalogItems.$inferSelect;
@@ -37,7 +37,7 @@ function valuesFor(kind: CatalogKind, b: Body) {
   return {
     code: b.code,
     name: b.name,
-    category: b.category ?? null,
+    categoryId: b.categoryId,
     description: b.description ?? null,
     unit: kind === 'product' ? b.unit ?? null : null,
     price: String(b.price),
@@ -50,9 +50,14 @@ function valuesFor(kind: CatalogKind, b: Body) {
   };
 }
 
-function present(i: Item, components?: { code: string; name: string; quantity: string; itemId: string }[]) {
+function present(i: Item, extra: { category?: string | null; components?: { code: string; name: string; quantity: string; itemId: string }[] } = {}) {
   const { deletedAt, tenantId, ...rest } = i;
-  return components ? { ...rest, components, componentsText: formatComponents(components) } : rest;
+  const { components, category } = extra;
+  return {
+    ...rest,
+    ...(category !== undefined ? { category } : {}),
+    ...(components ? { components, componentsText: formatComponents(components) } : {}),
+  };
 }
 
 async function componentsOf(tx: Tx, packageIds: string[]) {
@@ -101,6 +106,16 @@ export default async function catalogRoutes(app: FastifyInstance, opts: { kind: 
     return comps.map((c, position) => ({ itemId: byCode.get(c.code.toLowerCase())!, quantity: String(c.quantity), position }));
   }
 
+  /** The category must be one of this company's active categories offered for this kind. */
+  async function assertCategory(tx: Tx, a: TenantUserContext, categoryId: string | null) {
+    if (!categoryId) return;
+    const [c] = await tx
+      .select({ id: categories.id })
+      .from(categories)
+      .where(and(eq(categories.tenantId, a.tenantId), eq(categories.id, categoryId), isNull(categories.deletedAt), inArray(categories.appliesTo, ['all', kind])));
+    if (!c) throw badRequest('Choose a category from the list.', { fields: { categoryId: 'Unknown category' } });
+  }
+
   async function assertCodeFree(tx: Tx, a: TenantUserContext, code: string, exceptId?: string) {
     const dup = await tx
       .select({ id: catalogItems.id })
@@ -111,6 +126,7 @@ export default async function catalogRoutes(app: FastifyInstance, opts: { kind: 
 
   async function create(tx: Tx, req: FastifyRequest, a: TenantUserContext, body: Body) {
     await assertCodeFree(tx, a, body.code);
+    await assertCategory(tx, a, body.categoryId);
     const comps = await resolveComponents(tx, a, body.components);
     const [i] = await tx.insert(catalogItems).values({ ...valuesFor(kind, body), tenantId: a.tenantId, kind }).returning();
     if (comps.length) await tx.insert(packageItems).values(comps.map((c) => ({ ...c, tenantId: a.tenantId, packageId: i.id })));
@@ -121,6 +137,7 @@ export default async function catalogRoutes(app: FastifyInstance, opts: { kind: 
   async function update(tx: Tx, req: FastifyRequest, a: TenantUserContext, id: string, body: Body) {
     const before = await getItem(tx, a, id);
     await assertCodeFree(tx, a, body.code, id);
+    if (body.categoryId !== before.categoryId) await assertCategory(tx, a, body.categoryId);
     const comps = await resolveComponents(tx, a, body.components);
     const [after] = await tx.update(catalogItems).set(valuesFor(kind, body)).where(and(scope(a), eq(catalogItems.id, id))).returning();
     if (kind === 'package') {
@@ -155,22 +172,24 @@ export default async function catalogRoutes(app: FastifyInstance, opts: { kind: 
       const s = q.search ? `%${q.search.replace(/[%_\\]/g, (c) => '\\' + c)}%` : null;
       const where = and(
         scope(a),
-        s ? or(ilike(catalogItems.code, s), ilike(catalogItems.name, s), ilike(catalogItems.category, s), ilike(catalogItems.barcode, s), ilike(catalogItems.description, s)) : undefined,
+        s ? or(ilike(catalogItems.code, s), ilike(catalogItems.name, s), ilike(categories.name, s), ilike(catalogItems.barcode, s), ilike(catalogItems.description, s)) : undefined,
         q.status ? eq(catalogItems.status, q.status) : undefined,
-        q.category ? eq(catalogItems.category, q.category) : undefined,
+        q.categoryId ? eq(catalogItems.categoryId, q.categoryId) : undefined,
       );
-      const rows = await tx.select().from(catalogItems).where(where).orderBy(asc(catalogItems.code)).limit(q.pageSize).offset((q.page - 1) * q.pageSize);
-      const [{ total }] = await tx.select({ total: count() }).from(catalogItems).where(where);
-      const comps = kind === 'package' ? await componentsOf(tx, rows.map((r) => r.id)) : null;
-      return { items: rows.map((r) => present(r, comps ? comps.get(r.id) ?? [] : undefined)), total, page: q.page, pageSize: q.pageSize };
-    });
-  });
-
-  app.get('/categories', { preHandler: [requirePermission(perms.view)] }, async (req) => {
-    const a = userCtx(req);
-    return withTenant(a.tenantId, async (tx) => {
-      const rows = await tx.selectDistinct({ c: catalogItems.category }).from(catalogItems).where(and(scope(a), sql`${catalogItems.category} is not null`)).orderBy(asc(catalogItems.category));
-      return { items: rows.map((r) => r.c) };
+      const rows = await tx
+        .select({ item: catalogItems, category: categories.name })
+        .from(catalogItems)
+        .leftJoin(categories, eq(categories.id, catalogItems.categoryId))
+        .where(where)
+        .orderBy(asc(catalogItems.code))
+        .limit(q.pageSize)
+        .offset((q.page - 1) * q.pageSize);
+      const [{ total }] = await tx.select({ total: count() }).from(catalogItems).leftJoin(categories, eq(categories.id, catalogItems.categoryId)).where(where);
+      const comps = kind === 'package' ? await componentsOf(tx, rows.map((r) => r.item.id)) : null;
+      return {
+        items: rows.map((r) => present(r.item, { category: r.category, components: comps ? comps.get(r.item.id) ?? [] : undefined })),
+        total, page: q.page, pageSize: q.pageSize,
+      };
     });
   });
 
@@ -180,7 +199,8 @@ export default async function catalogRoutes(app: FastifyInstance, opts: { kind: 
     return withTenant(a.tenantId, async (tx) => {
       const i = await getItem(tx, a, id);
       const comps = kind === 'package' ? (await componentsOf(tx, [id])).get(id) ?? [] : undefined;
-      return present(i, comps);
+      const [c] = i.categoryId ? await tx.select({ name: categories.name }).from(categories).where(eq(categories.id, i.categoryId)) : [];
+      return present(i, { category: c?.name ?? null, components: comps });
     });
   });
 
@@ -217,16 +237,28 @@ export default async function catalogRoutes(app: FastifyInstance, opts: { kind: 
   });
 
   /**
-   * Excel import. Each row is an object keyed by field name (code, name, price, …); packages
-   * may send `components` as text like "BP01:1; SV01:2". With updateExisting, a row whose code
-   * already exists updates that record instead of failing.
+   * Excel import. Each row is an object keyed by field name (code, name, price, …). `category`
+   * is a category name; packages may send `components` as text like "BP01:1; SV01:2". With
+   * updateExisting, a row whose code already exists updates that record instead of failing.
    */
   app.post('/import', { preHandler: [requirePermission(perms.create)] }, async (req) => {
     const a = userCtx(req);
     const body = parse(importBody, req.body);
     if (body.updateExisting && !a.permissions.has(perms.edit)) throw badRequest(`You need permission to edit ${lower}s to update existing ones.`);
+    const cats = await withTenant(a.tenantId, (tx) =>
+      tx.select({ id: categories.id, name: categories.name }).from(categories)
+        .where(and(eq(categories.tenantId, a.tenantId), isNull(categories.deletedAt), inArray(categories.appliesTo, ['all', kind]))));
+    const catByName = new Map(cats.map((c) => [c.name.trim().toLowerCase(), c.id]));
     const results = await runBulk(a.tenantId, body.rows, { dryRun: body.dryRun }, async (tx, row) => {
       const raw: Record<string, unknown> = { ...row };
+      // The sheet names the category; it must already exist (Masters > Categories).
+      const catName = raw.category === null || raw.category === undefined ? '' : String(raw.category).trim();
+      delete raw.category;
+      if (catName) {
+        const cid = catByName.get(catName.toLowerCase());
+        if (!cid) throw badRequest(`Unknown category "${catName}". Add it in the Categories tab first.`);
+        raw.categoryId = cid;
+      }
       if (typeof raw.components === 'string') raw.components = parseComponents(raw.components);
       if (typeof raw.status === 'string') raw.status = raw.status.trim().toLowerCase() || undefined;
       for (const k of Object.keys(raw)) if (raw[k] === null) delete raw[k];

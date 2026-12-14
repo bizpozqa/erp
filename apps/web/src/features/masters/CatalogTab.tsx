@@ -36,8 +36,11 @@ export function CatalogTab({ config }: { config: CatalogConfig }) {
     queryFn: () => api.get<Page<CatalogRow>>(config.endpoint, { page: list.page, pageSize: 20, search: list.debouncedSearch, ...list.filters }),
     placeholderData: keepPreviousData,
   });
-  const cats = useQuery({ queryKey: ['catalog', key, 'categories'], queryFn: () => api.get<{ items: string[] }>(`${config.endpoint}/categories`) });
-  const reload = () => qc.invalidateQueries({ queryKey: ['catalog'] });
+  const cats = useQuery({
+    queryKey: ['categories', 'for', key],
+    queryFn: () => api.get<Page<{ id: string; name: string; status: string }>>('/api/categories', { for: key, pageSize: 100 }),
+  });
+  const reload = () => Promise.all([qc.invalidateQueries({ queryKey: ['catalog'] }), qc.invalidateQueries({ queryKey: ['categories'] })]);
 
   const canDelete = can(config.perms.delete);
   const deleteMany = (ids: string[], label: string) =>
@@ -106,7 +109,7 @@ export function CatalogTab({ config }: { config: CatalogConfig }) {
       <Card padded={false}>
         <Toolbar search={list.search} onSearch={list.setSearch} placeholder={config.searchHint}>
           {!!cats.data?.items.length && (
-            <FilterSelect label="Category" value={list.filters.category ?? ''} onChange={(v) => list.setFilter('category', v)} options={cats.data.items.map((c) => ({ value: c, label: c }))} />
+            <FilterSelect label="Category" value={list.filters.categoryId ?? ''} onChange={(v) => list.setFilter('categoryId', v)} options={cats.data.items.map((c) => ({ value: c.id, label: c.name }))} />
           )}
           <FilterSelect label="Status" value={list.filters.status ?? ''} onChange={(v) => list.setFilter('status', v)} options={[{ value: 'active', label: 'Active' }, { value: 'inactive', label: 'Inactive' }]} />
         </Toolbar>
@@ -165,6 +168,7 @@ export function CatalogTab({ config }: { config: CatalogConfig }) {
           allowUpdate: can(config.perms.edit),
           notes: [
             `Prices are in ${currency}. Status is Active or Inactive (blank = Active).`,
+            'Category: the name of a category from the Categories tab (add new ones there first).',
             ...(config.kind === 'package' ? ['Includes: product or service codes with quantities, e.g. BP01:1; SV01:2. Add those products and services first.'] : []),
           ],
         }}

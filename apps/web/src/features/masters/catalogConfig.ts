@@ -6,6 +6,8 @@ export interface CatalogRow {
   id: string;
   code: string;
   name: string;
+  categoryId: string | null;
+  /** Category name. */
   category: string | null;
   description: string | null;
   unit: string | null;
@@ -20,7 +22,7 @@ export interface CatalogRow {
   components?: { code: string; name: string; quantity: string }[];
 }
 
-export type FieldKey = 'code' | 'name' | 'category' | 'unit' | 'price' | 'cost' | 'taxRate' | 'barcode' | 'durationMinutes' | 'validityDays' | 'components' | 'description' | 'status';
+export type FieldKey = 'code' | 'name' | 'categoryId' | 'unit' | 'price' | 'cost' | 'taxRate' | 'barcode' | 'durationMinutes' | 'validityDays' | 'components' | 'description' | 'status';
 
 export interface CatalogConfig {
   kind: CatalogKind;
@@ -60,7 +62,7 @@ export const CATALOG: Record<CatalogKind, CatalogConfig> = {
     codeLabel: 'SKU',
     perms: P.products,
     searchHint: 'Search SKU, name, category or barcode',
-    fields: ['code', 'name', 'category', 'unit', 'price', 'cost', 'taxRate', 'barcode', 'status', 'description'],
+    fields: ['code', 'name', 'categoryId', 'unit', 'price', 'cost', 'taxRate', 'barcode', 'status', 'description'],
     sheet: [pc.code, pc.name, pc.category, { key: 'unit', title: 'Unit', width: 8 }, pc.price, pc.cost, pc.taxRate, { key: 'barcode', title: 'Barcode', width: 16 }, pc.description, pc.status],
     examples: [
       { code: 'BP01', name: 'POS terminal 15"', category: 'Hardware', unit: 'pcs', price: 2450, cost: 1900, taxRate: 0, barcode: '6291234567890', status: 'Active' },
@@ -75,7 +77,7 @@ export const CATALOG: Record<CatalogKind, CatalogConfig> = {
     codeLabel: 'Code',
     perms: P.services,
     searchHint: 'Search code, name or category',
-    fields: ['code', 'name', 'category', 'durationMinutes', 'price', 'cost', 'taxRate', 'status', 'description'],
+    fields: ['code', 'name', 'categoryId', 'durationMinutes', 'price', 'cost', 'taxRate', 'status', 'description'],
     sheet: [sc.code, sc.name, sc.category, { key: 'durationMinutes', title: 'Duration (minutes)', width: 12 }, sc.price, sc.cost, sc.taxRate, sc.description, sc.status],
     examples: [
       { code: 'SV01', name: 'On-site installation', category: 'Installation', durationMinutes: 120, price: 250, status: 'Active' },
@@ -90,7 +92,7 @@ export const CATALOG: Record<CatalogKind, CatalogConfig> = {
     codeLabel: 'Code',
     perms: P.packages,
     searchHint: 'Search code, name or description',
-    fields: ['code', 'name', 'category', 'validityDays', 'price', 'cost', 'taxRate', 'status', 'components', 'description'],
+    fields: ['code', 'name', 'categoryId', 'validityDays', 'price', 'cost', 'taxRate', 'status', 'components', 'description'],
     sheet: [kc.code, kc.name, kc.category, { key: 'components', title: 'Includes', width: 34 }, { key: 'validityDays', title: 'Validity (days)', width: 12 }, kc.price, kc.cost, kc.taxRate, kc.description, kc.status],
     examples: [
       { code: 'PK01', name: 'Starter POS bundle', category: 'Bundles', components: 'BP01:1; BP02:1; SV01:1', validityDays: 365, price: 3100, status: 'Active' },

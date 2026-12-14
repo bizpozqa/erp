@@ -209,6 +209,23 @@ export const supportRequests = pgTable('support_requests', {
   updatedAt: updatedAt(),
 }, (t) => [index('support_requests_tenant_idx').on(t.tenantId, t.createdAt)]);
 
+/** Master data categories, picked from a list when creating products, services and packages. */
+export const categories = pgTable('categories', {
+  id: id(),
+  tenantId: uuid('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
+  name: text('name').notNull(),
+  /** 'all' | 'product' | 'service' | 'package': which lists offer this category. */
+  appliesTo: text('applies_to').notNull().default('all'),
+  description: text('description'),
+  status: text('status').notNull().default('active'),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+  deletedAt: deletedAt(),
+}, (t) => [
+  unique('categories_tenant_id_uq').on(t.tenantId, t.id),
+  uniqueIndex('categories_tenant_name_uq').on(t.tenantId, sql`lower(${t.name})`).where(sql`${t.deletedAt} is null`),
+]);
+
 /**
  * Master data: products, services and packages share one table, told apart by `kind`
  * ('product' | 'service' | 'package'). Codes are unique per company and kind.
@@ -219,7 +236,7 @@ export const catalogItems = pgTable('catalog_items', {
   kind: text('kind').notNull(),
   code: text('code').notNull(),
   name: text('name').notNull(),
-  category: text('category'),
+  categoryId: uuid('category_id'),
   description: text('description'),
   /** Products: unit of measure, e.g. pcs, kg. */
   unit: text('unit'),
@@ -239,6 +256,8 @@ export const catalogItems = pgTable('catalog_items', {
   unique('catalog_items_tenant_id_uq').on(t.tenantId, t.id),
   uniqueIndex('catalog_items_tenant_kind_code_uq').on(t.tenantId, t.kind, sql`lower(${t.code})`).where(sql`${t.deletedAt} is null`),
   index('catalog_items_tenant_kind_idx').on(t.tenantId, t.kind, t.status),
+  index('catalog_items_category_idx').on(t.categoryId),
+  foreignKey({ columns: [t.tenantId, t.categoryId], foreignColumns: [categories.tenantId, categories.id], name: 'catalog_items_category_fk' }),
 ]);
 
 /** What a package contains: products and services with quantities. */

@@ -185,6 +185,15 @@ export const platformSettingsSchema = z.object({
 
 export const CATALOG_KINDS = ['product', 'service', 'package'] as const;
 export type CatalogKind = (typeof CATALOG_KINDS)[number];
+export const CATEGORY_APPLIES_TO = ['all', ...CATALOG_KINDS] as const;
+
+export const categorySchema = z.object({
+  name: z.string().trim().min(2).max(100),
+  /** Which lists offer the category: all, or only products / services / packages. */
+  appliesTo: z.enum(CATEGORY_APPLIES_TO).default('all'),
+  description: optionalText(1000),
+  status: z.enum(['active', 'inactive']).default('active'),
+});
 
 const money = z.coerce.number({ error: 'Must be a number' }).min(0, 'Cannot be negative').max(100_000_000).transform((v) => Math.round(v * 100) / 100);
 const blankToNull = (v: unknown) => (v === '' || v === undefined ? null : v);
@@ -202,7 +211,8 @@ export const packageComponentSchema = z.object({
 export const catalogItemSchema = z.object({
   code,
   name: z.string().trim().min(2).max(200),
-  category: optionalText(100),
+  /** A category of this company (see categorySchema); empty = none. */
+  categoryId: z.preprocess(blankToNull, z.string().uuid('Choose a category from the list').nullable()).optional().transform((v) => v ?? null),
   description: optionalText(2000),
   unit: optionalText(30),
   price: money,

@@ -5,11 +5,13 @@ import { api } from '../../lib/api';
 import { useForm } from '../../lib/form';
 import type { CatalogConfig, CatalogRow, FieldKey } from './catalogConfig';
 
-const empty = { code: '', name: '', category: '', unit: '', price: '', cost: '', taxRate: '', barcode: '', durationMinutes: '', validityDays: '', components: '', description: '', status: 'active' };
+const empty = { code: '', name: '', categoryId: '', unit: '', price: '', cost: '', taxRate: '', barcode: '', durationMinutes: '', validityDays: '', components: '', description: '', status: 'active' };
 type Values = typeof empty;
 
 export function CatalogFormModal({ open, onClose, onSaved, item, config, categories }: {
-  open: boolean; onClose: () => void; onSaved: () => void; item?: CatalogRow | null; config: CatalogConfig; categories: string[];
+  open: boolean; onClose: () => void; onSaved: () => void; item?: CatalogRow | null; config: CatalogConfig;
+  /** Categories offered for this kind (from Masters > Categories). */
+  categories: { id: string; name: string; status: string }[];
 }) {
   const f = useForm<Values>(empty);
   useEffect(() => {
@@ -38,13 +40,18 @@ export function CatalogFormModal({ open, onClose, onSaved, item, config, categor
         return <Field key={k} label={config.codeLabel} required error={f.errors.code} help="Short unique code, e.g. BP01"><Input {...f.bind('code')} autoFocus /></Field>;
       case 'name':
         return <Field key={k} label="Name" required error={f.errors.name}><Input {...f.bind('name')} /></Field>;
-      case 'category':
+      case 'categoryId': {
+        // Inactive categories are offered only to items that already use them.
+        const options = categories.filter((c) => c.status === 'active' || c.id === f.values.categoryId);
         return (
-          <Field key={k} label="Category" error={f.errors.category}>
-            <Input {...f.bind('category')} list={`cat-${config.kind}`} />
-            <datalist id={`cat-${config.kind}`}>{categories.map((c) => <option key={c} value={c} />)}</datalist>
+          <Field key={k} label="Category" error={f.errors.categoryId} help={categories.length ? undefined : 'No categories yet: add them in the Categories tab.'}>
+            <Select {...f.bind('categoryId')}>
+              <option value="">No category</option>
+              {options.map((c) => <option key={c.id} value={c.id}>{c.name}{c.status !== 'active' ? ' (inactive)' : ''}</option>)}
+            </Select>
           </Field>
         );
+      }
       case 'unit':
         return <Field key={k} label="Unit" error={f.errors.unit} help="e.g. pcs, box, kg"><Input {...f.bind('unit')} /></Field>;
       case 'price':

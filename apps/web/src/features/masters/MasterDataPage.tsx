@@ -9,8 +9,10 @@ import { useAuth } from '../../lib/auth';
 import { UsersPage } from '../users/UsersPage';
 import { CATALOG } from './catalogConfig';
 import { CatalogTab } from './CatalogTab';
+import { CategoriesTab } from './CategoriesTab';
 
 const TABS = [
+  { key: 'categories', label: 'Categories', perm: P.categories.view },
   { key: 'products', label: 'Products', perm: P.products.view },
   { key: 'services', label: 'Services', perm: P.services.view },
   { key: 'packages', label: 'Packages', perm: P.packages.view },
@@ -26,8 +28,9 @@ export function MasterDataPage() {
   if (!current) return <Navigate to={`/masters/${visible[0].key}`} replace />;
   return (
     <div>
-      <PageHeader title="Master data" description="Add, edit and remove the products, services, packages and users your company works with." />
+      <PageHeader title="Master data" description="Add, edit and remove the categories, products, services, packages and users your company works with." />
       <Tabs tabs={visible.map((t) => ({ to: `/masters/${t.key}`, label: t.label }))} />
+      {current.key === 'categories' && <CategoriesTab />}
       {current.key === 'products' && <CatalogTab key="product" config={CATALOG.product} />}
       {current.key === 'services' && <CatalogTab key="service" config={CATALOG.service} />}
       {current.key === 'packages' && <CatalogTab key="package" config={CATALOG.package} />}

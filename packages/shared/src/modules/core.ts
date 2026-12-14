@@ -34,6 +34,7 @@ export const coreModule: ModuleManifest = {
     ...resourcePermissions('core', 'subscription', 'Subscription', ['view']),
     ...resourcePermissions('core', 'audit', 'Audit logs', ['view', 'export']),
     ...resourcePermissions('core', 'login_history', 'Login history', ['view']),
+    ...resourcePermissions('core', 'categories', 'Categories', ['view', 'create', 'edit', 'delete', 'export']),
     ...resourcePermissions('core', 'products', 'Products', ['view', 'create', 'edit', 'delete', 'export']),
     ...resourcePermissions('core', 'services', 'Services', ['view', 'create', 'edit', 'delete', 'export']),
     ...resourcePermissions('core', 'packages', 'Packages', ['view', 'create', 'edit', 'delete', 'export']),
@@ -63,6 +64,7 @@ export const coreModule: ModuleManifest = {
       label: 'Masters',
       icon: 'Database',
       children: [
+        { key: 'master-categories', label: 'Categories', path: '/masters/categories', permission: P.categories.view },
         { key: 'master-products', label: 'Products', path: '/masters/products', permission: P.products.view },
         { key: 'master-services', label: 'Services', path: '/masters/services', permission: P.services.view },
         { key: 'master-packages', label: 'Packages', path: '/masters/packages', permission: P.packages.view },
