@@ -7,7 +7,7 @@
  *  - collected = what customers paid in, tips included, with cash change already given back
  */
 import { POS } from '@biz/shared';
-import { and, asc, between, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, between, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { TenantUserContext } from '../../core/context';
@@ -17,7 +17,7 @@ import { parse } from '../../core/validate';
 import { requirePermission, userCtx } from '../../plugins/guards';
 import { invoiceNo } from './pos.routes';
 
-const { posSales, posSaleItems, posSalePayments, paymentTypes, branches, tenants, catalogItems, categories } = schema;
+const { posSales, posSaleItems, posSalePayments, posShifts, paymentTypes, branches, tenants, catalogItems, categories } = schema;
 
 const cents = (n: number) => Math.round(n * 100) / 100;
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a date like 2026-12-14');
@@ -266,7 +266,72 @@ export async function commissionReport(a: TenantUserContext, input: unknown) {
   });
 }
 
+const shiftQuery = z.object({
+  status: z.enum(['open', 'closed']).default('open'),
+  from: day.optional(), to: day.optional(), branchId: z.uuid().optional(), userId: z.uuid().optional(),
+});
+
+/**
+ * Cashier shifts (Day Open to Close) with the invoice value billed and the staff commission
+ * earned in each. Open shifts: all of them. Closed shifts: by business day (default today),
+ * branch and cashier.
+ */
+export async function shiftReport(a: TenantUserContext, input: unknown) {
+  const q = parse(shiftQuery, input);
+  return withTenant(a.tenantId, async (tx) => {
+    const [{ today }] = await tx.select({ today: sql<string>`(now() at time zone ${tenants.timezone})::date::text` })
+      .from(tenants).where(eq(tenants.id, a.tenantId));
+    const from = q.from ?? q.to ?? today;
+    const to = q.to ?? q.from ?? today;
+    if (from > to) throw badRequest('The start date is after the end date.');
+    const allowed = a.allBranches ? null : a.branches.map((b) => b.id);
+    if (q.branchId && allowed && !allowed.includes(q.branchId)) throw badRequest('You do not have access to that branch.');
+    const branchIds = q.branchId ? [q.branchId] : allowed;
+    const branchFilter = branchIds ? (branchIds.length ? inArray(posShifts.branchId, branchIds) : sql`false`) : undefined;
+    const tz = sql`coalesce(${branches.timezone}, ${tenants.timezone}, 'UTC')`;
+
+    const where = q.status === 'open'
+      ? and(eq(posShifts.tenantId, a.tenantId), isNull(posShifts.closedAt), branchFilter)
+      : and(eq(posShifts.tenantId, a.tenantId), sql`${posShifts.closedAt} is not null`, between(posShifts.businessDate, from, to), branchFilter,
+        q.userId ? eq(posShifts.userId, q.userId) : undefined);
+
+    const rows = await tx
+      .select({
+        id: posShifts.id, userId: posShifts.userId, cashierName: posShifts.userName, branchId: posShifts.branchId, branchName: branches.name,
+        businessDate: posShifts.businessDate, openedAt: posShifts.openedAt, closedAt: posShifts.closedAt,
+        opened: sql<string>`to_char(${posShifts.openedAt} at time zone ${tz}, 'YYYY-MM-DD HH12:MI AM')`,
+        closed: sql<string | null>`to_char(${posShifts.closedAt} at time zone ${tz}, 'YYYY-MM-DD HH12:MI AM')`,
+        bills: sql<number>`(select count(*)::int from pos_sales s where s.shift_id = ${posShifts.id} and s.status = 'completed')`,
+        invoiceValue: sql<string>`(select coalesce(sum(s.total), 0) from pos_sales s where s.shift_id = ${posShifts.id} and s.status = 'completed')`,
+        commission: sql<string>`(select coalesce(sum(li.commission_amount), 0) from pos_sale_items li join pos_sales s on s.id = li.sale_id where s.shift_id = ${posShifts.id} and s.status = 'completed')`,
+      })
+      .from(posShifts)
+      .innerJoin(branches, eq(branches.id, posShifts.branchId))
+      .innerJoin(tenants, eq(tenants.id, posShifts.tenantId))
+      .where(where)
+      .orderBy(desc(posShifts.openedAt));
+
+    // Cashiers to pick from: everyone who has had a shift in the branches this user can see.
+    const cashiers = await tx.selectDistinct({ id: posShifts.userId, name: posShifts.userName }).from(posShifts)
+      .where(and(eq(posShifts.tenantId, a.tenantId), branchFilter)).orderBy(asc(posShifts.userName));
+
+    const shifts = rows.map((r) => ({
+      ...r, status: r.closedAt ? 'closed' : 'open', invoiceValue: cents(Number(r.invoiceValue)), commission: cents(Number(r.commission)),
+    }));
+    return {
+      status: q.status, from, to, today, branchId: q.branchId ?? null, userId: q.userId ?? null,
+      cashiers: [...new Map(cashiers.map((c) => [c.id, c])).values()],
+      totals: {
+        shifts: shifts.length, bills: shifts.reduce((n, x) => n + x.bills, 0),
+        invoiceValue: cents(shifts.reduce((n, x) => n + x.invoiceValue, 0)), commission: cents(shifts.reduce((n, x) => n + x.commission, 0)),
+      },
+      shifts,
+    };
+  });
+}
+
 export default async function reportRoutes(app: FastifyInstance) {
+  app.get('/shifts', { preHandler: [requirePermission(POS.reports)] }, async (req) => shiftReport(userCtx(req), req.query));
   app.get('/sales', { preHandler: [requirePermission(POS.reports)] }, async (req) => salesReport(userCtx(req), req.query));
   app.get('/commission', { preHandler: [requirePermission(POS.reports)] }, async (req) => commissionReport(userCtx(req), req.query));
 }

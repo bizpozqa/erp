@@ -24,7 +24,6 @@ beforeAll(async () => {
 
   // Downtown: owner sells 2 printers + installation, 50 off, 20 tip, card 1000 + cash 600 (80 change).
   await owner.post('/api/auth/switch-branch', { branchId: seed.acme.branches.DT });
-  await owner.post('/api/pos/shift/open');
   const a = await owner.post('/api/pos/sales', {
     items: [{ itemId: ids.BP02, quantity: 2 }, { itemId: ids.SV01, quantity: 1, staffUserId: seed.acme.users.bmDowntown }],
     discount: { type: 'amount', value: 50 },
@@ -107,7 +106,7 @@ describe('Access', () => {
   it('shows the Reports menu to those who may see it', async () => {
     const menu = (s: any) => s.me.navigation.find((n: any) => n.key === 'reports');
     const o = menu(await login(app, 'ACME', 'acme.owner'));
-    expect(o.children.map((c: any) => c.label)).toEqual(['Sales Report', 'Staff wise Sales Report', 'Sales Analysis', 'Staff Commission Report']);
+    expect(o.children.map((c: any) => c.label)).toEqual(['Sales Report', 'Staff wise Sales Report', 'Sales Analysis', 'Staff Commission Report', 'Shift Report']);
     expect(menu(await login(app, 'ACME', 'acme.cashier'))).toBeUndefined();
   });
 });
@@ -154,5 +153,28 @@ describe('Staff commission', () => {
     // Report viewers can open the invoice.
     const inv = await owner.get(`/api/pos/sales/${row.saleId}`);
     expect(inv.statusCode).toBe(200);
+  });
+});
+
+describe('Shift report', () => {
+  it('shows open shifts as they run and closed shifts with their totals', async () => {
+    const open = (await owner.get('/api/pos/reports/shifts')).json();
+    const mia = open.shifts.find((x: any) => x.cashierName === 'Mia Cashier');
+    expect(mia).toMatchObject({ status: 'open', bills: 1, invoiceValue: 3000, commission: 0, branchName: 'Mall Outlet' });
+    expect(mia.opened).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2} (AM|PM)$/);
+    expect((await owner.get('/api/pos/reports/shifts?status=closed')).json().shifts).toHaveLength(0);
+
+    const cashier = api(app, await login(app, 'ACME', 'acme.cashier.mall'));
+    expect((await cashier.post('/api/pos/shift/close')).statusCode).toBe(200);
+    const closed = (await owner.get('/api/pos/reports/shifts?status=closed')).json();
+    expect(closed.shifts).toHaveLength(1);
+    expect(closed.shifts[0]).toMatchObject({ cashierName: 'Mia Cashier', status: 'closed', invoiceValue: 3000 });
+    expect(closed.shifts[0].closed).toBeTruthy();
+    expect(closed.cashiers.map((c: any) => c.name)).toContain('Mia Cashier');
+    // filters
+    expect((await owner.get(`/api/pos/reports/shifts?status=closed&branchId=${seed.acme.branches.DT}`)).json().shifts).toHaveLength(0);
+    expect((await owner.get(`/api/pos/reports/shifts?status=closed&userId=${seed.acme.users.cashier}`)).json().shifts).toHaveLength(0);
+    expect((await owner.get('/api/pos/reports/shifts?status=closed&from=2020-01-01&to=2020-01-02')).json().shifts).toHaveLength(0);
+    expect((await owner.get('/api/pos/reports/shifts')).json().shifts.some((x: any) => x.cashierName === 'Mia Cashier')).toBe(false);
   });
 });

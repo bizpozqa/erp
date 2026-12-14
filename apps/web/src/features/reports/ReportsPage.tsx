@@ -13,7 +13,7 @@ import { api } from '../../lib/api';
 import { useTenantMe } from '../../lib/auth';
 import { exportRows, type SheetColumn } from '../../lib/excel';
 
-type Tab = 'sales' | 'staff' | 'analysis' | 'commission';
+type Tab = 'sales' | 'staff' | 'analysis' | 'commission' | 'shifts';
 type Money = { bills: number; gross: number; discount: number; net: number; tips: number; collected: number; payments: Record<string, number> };
 interface Report {
   from: string; to: string; today: string; branchId: string | null;
@@ -28,6 +28,15 @@ interface Report {
   byCategory: { name: string; quantity: number; amount: number }[];
   topItems: { name: string; kind: string; quantity: number; amount: number }[];
   byHour: { hour: number; bills: number; net: number }[];
+}
+
+interface ShiftRow {
+  id: string; userId: string; cashierName: string; branchName: string; businessDate: string; status: 'open' | 'closed';
+  opened: string; closed: string | null; bills: number; invoiceValue: number; commission: number;
+}
+interface ShiftReport {
+  status: 'open' | 'closed'; cashiers: { id: string; name: string }[];
+  totals: { shifts: number; bills: number; invoiceValue: number; commission: number }; shifts: ShiftRow[];
 }
 
 interface CommissionRow {
@@ -46,6 +55,7 @@ const TABS: { key: Tab; label: string; hint: string }[] = [
   { key: 'staff', label: 'Staff wise Sales Report', hint: 'Services and packages per staff member, tips they received, and what each cashier took.' },
   { key: 'analysis', label: 'Sales Analysis', hint: 'Trends and what sells: by day, type, category, item, payment and hour.' },
   { key: 'commission', label: 'Staff Commission Report', hint: 'Every service a staff member did, after discount, with the commission they earned.' },
+  { key: 'shifts', label: 'Shift Report', hint: 'Cashier shifts from Day Open to Close: what each one billed and the commission earned in it.' },
 ];
 
 // ---- dates ------------------------------------------------------------------------------------
@@ -92,10 +102,19 @@ export function ReportsPage({ tab }: { tab: Tab }) {
 
   const staffId = params.get('staff') || '';
   const isCommission = tab === 'commission';
+  const isShifts = tab === 'shifts';
+  const shiftView = params.get('view') === 'closed' ? 'closed' : 'open';
+  const cashierId = params.get('cashier') || '';
   const q = useQuery({
     queryKey: ['reports', 'sales', from, to, branchId],
     queryFn: () => api.get<Report>('/api/pos/reports/sales', { from, to, branchId }),
-    enabled: !isCommission,
+    enabled: !isCommission && !isShifts,
+  });
+  const sq = useQuery({
+    queryKey: ['reports', 'shifts', shiftView, from, to, branchId, cashierId],
+    queryFn: () => api.get<ShiftReport>('/api/pos/reports/shifts', shiftView === 'open' ? { status: 'open', branchId } : { status: 'closed', from, to, branchId, userId: cashierId }),
+    enabled: isShifts,
+    refetchInterval: isShifts && shiftView === 'open' ? 30_000 : false,
   });
   const cq = useQuery({
     queryKey: ['reports', 'commission', from, to, branchId, staffId],
@@ -109,6 +128,15 @@ export function ReportsPage({ tab }: { tab: Tab }) {
   const r = q.data;
 
   const exportSheet = async () => {
+    if (isShifts) {
+      if (!sq.data) return;
+      await exportRows([
+        { key: 'cashierName', title: 'Cashier', width: 22 }, { key: 'branchName', title: 'Branch', width: 18 }, { key: 'status', title: 'Status' },
+        { key: 'opened', title: 'Shift start', width: 20 }, { key: 'closed', title: 'Shift closed', width: 20 }, { key: 'bills', title: 'Invoices' },
+        { key: 'invoiceValue', title: 'Invoice value' }, { key: 'commission', title: 'Commission' },
+      ], sq.data.shifts.map((x) => ({ ...x, status: x.status === 'open' ? 'Open' : 'Closed' })), `shifts-${shiftView}${shiftView === 'closed' ? `-${from}${to !== from ? `-to-${to}` : ''}` : ''}.xlsx`);
+      return;
+    }
     if (isCommission) {
       if (!cq.data) return;
       await exportRows([
@@ -145,7 +173,7 @@ export function ReportsPage({ tab }: { tab: Tab }) {
       <PageHeader
         title={info.label}
         description={info.hint}
-        actions={<Button variant="secondary" icon={<Download className="h-4 w-4" />} onClick={exportSheet} disabled={isCommission ? !cq.data?.rows.length : !r || !r.totals.bills}>Export Excel</Button>}
+        actions={<Button variant="secondary" icon={<Download className="h-4 w-4" />} onClick={exportSheet} disabled={isShifts ? !sq.data?.shifts.length : isCommission ? !cq.data?.rows.length : !r || !r.totals.bills}>Export Excel</Button>}
       />
       <nav className="mb-4 flex gap-1 overflow-x-auto border-b border-slate-200">
         {TABS.map((t) => (
@@ -156,7 +184,19 @@ export function ReportsPage({ tab }: { tab: Tab }) {
         ))}
       </nav>
 
+      {isShifts && (
+        <div className="mb-4 inline-flex rounded-lg bg-slate-100 p-1">
+          {(['open', 'closed'] as const).map((v) => (
+            <button key={v} type="button" onClick={() => set({ view: v === 'open' ? '' : v })}
+              className={clsx('rounded-md px-4 py-1.5 text-sm font-medium', shiftView === v ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900')}>
+              {v === 'open' ? 'Open shifts' : 'Closed shifts'}
+            </button>
+          ))}
+        </div>
+      )}
+
       <div className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3">
+        {!(isShifts && shiftView === 'open') && (<>
         <div className="flex flex-wrap gap-1">
           {presets(today).map((p) => {
             const on = p.from === from && p.to === to;
@@ -180,7 +220,17 @@ export function ReportsPage({ tab }: { tab: Tab }) {
           <input type="date" value={to} min={from} onChange={(e) => e.target.value && set({ to: e.target.value })}
             className="rounded-lg border border-slate-300 px-2 py-1.5 text-sm" />
         </label>
+        </>)}
+        {isShifts && shiftView === 'open' && <span className="text-sm text-slate-500">Shifts that are open right now. Updates every 30 seconds.</span>}
         <div className="flex-1" />
+        {isShifts && shiftView === 'closed' && (
+          <label className="flex items-center gap-2 text-sm text-slate-600">Cashier
+            <select value={cashierId} onChange={(e) => set({ cashier: e.target.value })} className="rounded-lg border border-slate-300 px-2 py-1.5 text-sm">
+              <option value="">All cashiers</option>
+              {(sq.data?.cashiers ?? []).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+            </select>
+          </label>
+        )}
         {isCommission && (
           <label className="flex items-center gap-2 text-sm text-slate-600">Staff
             <select value={staffId} onChange={(e) => set({ staff: e.target.value })} className="rounded-lg border border-slate-300 px-2 py-1.5 text-sm">
@@ -198,7 +248,9 @@ export function ReportsPage({ tab }: { tab: Tab }) {
         </label>
       </div>
 
-      {isCommission ? (
+      {isShifts ? (
+        sq.isLoading ? <Spinner /> : sq.isError ? <ErrorState error={sq.error} onRetry={() => sq.refetch()} /> : sq.data && <ShiftsTab r={sq.data} money={money} />
+      ) : isCommission ? (
         cq.isLoading ? <Spinner /> : cq.isError ? <ErrorState error={cq.error} onRetry={() => cq.refetch()} /> : cq.data && <CommissionTab r={cq.data} money={money} onInvoice={setInvoiceId} />
       ) : q.isLoading ? <Spinner /> : q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} /> : r && (
         <>
@@ -553,4 +605,80 @@ function InvoiceModal({ id, money, onClose }: { id: string | null; money: (v: nu
 
 function Line({ label, value, bold }: { label: string; value: string; bold?: boolean }) {
   return <div className={clsx('flex justify-between gap-4', bold ? 'border-t border-slate-200 pt-1 font-semibold text-slate-900' : 'text-slate-600')}><span>{label}</span><span className="tabular-nums">{value}</span></div>;
+}
+
+// ---- shifts -----------------------------------------------------------------------------------
+
+/** "2026-12-14 07:05 PM" (branch time) shown as "Mon, Dec 14 · 07:05 PM". */
+const fmtStamp = (v: string | null) => (v ? `${fmtDay(v.slice(0, 10))} · ${v.slice(11)}` : '—');
+
+function ShiftStatus({ status }: { status: 'open' | 'closed' }) {
+  return status === 'open'
+    ? <span className="inline-flex items-center gap-1.5 rounded-full bg-green-50 px-2 py-0.5 text-xs font-semibold text-green-700"><span className="h-1.5 w-1.5 rounded-full bg-green-500" />Shift open</span>
+    : <span className="inline-flex rounded-full bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-600">Closed</span>;
+}
+
+function ShiftsTab({ r, money }: { r: ShiftReport; money: (v: number) => string }) {
+  const t = r.totals;
+  if (r.status === 'open') {
+    if (!r.shifts.length) return <Card><EmptyState title="No shifts open" description="Cashiers appear here after they press Day Open." /></Card>;
+    return (
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        {r.shifts.map((x) => (
+          <div key={x.id} className="rounded-xl border border-slate-200 bg-white p-4">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <p className="truncate text-base font-semibold text-slate-900">{x.cashierName}</p>
+                <p className="truncate text-xs text-slate-500">{x.branchName}</p>
+              </div>
+              <ShiftStatus status={x.status} />
+            </div>
+            <p className="mt-3 text-xs text-slate-500">Shift start</p>
+            <p className="text-sm font-medium text-slate-800">{fmtStamp(x.opened)}</p>
+            <div className="mt-3 grid grid-cols-2 gap-3 border-t border-slate-100 pt-3">
+              <div>
+                <p className="text-xs text-slate-500">Invoice value ({x.bills} bill{x.bills === 1 ? '' : 's'})</p>
+                <p className="text-lg font-semibold tabular-nums text-slate-900">{money(x.invoiceValue)}</p>
+              </div>
+              <div>
+                <p className="text-xs text-slate-500">Commission</p>
+                <p className="text-lg font-semibold tabular-nums text-slate-900">{money(x.commission)}</p>
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-4">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Kpi label="Closed shifts" value={String(t.shifts)} hint="in these days" />
+        <Kpi label="Invoices" value={String(t.bills)} hint="billed in them" />
+        <Kpi label="Invoice value" value={money(t.invoiceValue)} hint="tips included" />
+        <Kpi label="Commission" value={money(t.commission)} hint="earned by staff" />
+      </div>
+      {!r.shifts.length ? <Card><EmptyState title="No closed shifts" description="Pick other dates, another branch or another cashier." /></Card> : (
+        <Card padded={false}>
+          <Table head={<>
+            <th className={th}>Cashier</th><th className={th}>Branch</th><th className={th}>Status</th><th className={th}>Shift start</th><th className={th}>Shift closed</th>
+            <th className={clsx(th, num)}>Invoices</th><th className={clsx(th, num)}>Invoice value</th><th className={clsx(th, num)}>Commission</th>
+          </>}>
+            {r.shifts.map((x) => (
+              <tr key={x.id}>
+                <td className={clsx(td, 'font-medium')}>{x.cashierName}</td>
+                <td className={td}>{x.branchName}</td>
+                <td className={td}><ShiftStatus status={x.status} /></td>
+                <td className={td}>{fmtStamp(x.opened)}</td>
+                <td className={td}>{fmtStamp(x.closed)}</td>
+                <td className={clsx(td, num)}>{x.bills}</td>
+                <td className={clsx(td, num, 'font-semibold')}>{money(x.invoiceValue)}</td>
+                <td className={clsx(td, num)}>{money(x.commission)}</td>
+              </tr>
+            ))}
+          </Table>
+        </Card>
+      )}
+    </div>
+  );
 }
