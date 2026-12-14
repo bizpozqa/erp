@@ -10,6 +10,7 @@ import { CheckCircle2, HandCoins, Minus, Plus, Printer, Search, ShoppingCart, X 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, Button, EmptyState, ErrorState, Forbidden, Input, Modal, Select, Spinner, toast } from '../../components/ui';
 import { api, ApiError } from '../../lib/api';
+import { DayOpenScreen, useShift } from './Shift';
 import { useAuth, useTenantMe } from '../../lib/auth';
 
 type Kind = 'product' | 'service' | 'package';
@@ -38,6 +39,7 @@ export function PosPage() {
   const me = useTenantMe();
   const cur = me.tenant.currency;
   const fmt = (n: number | string) => `${cur} ${Number(n).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const shift = useShift();
   const q = useQuery({ queryKey: ['pos', 'catalog', me.activeBranchId], queryFn: () => api.get<Catalog>('/api/pos/catalog'), enabled: !!me.activeBranchId });
 
   const [type, setType] = useState<'all' | Kind>('all');
@@ -48,6 +50,8 @@ export function PosPage() {
   const [checkout, setCheckout] = useState(false);
   const [done, setDone] = useState<Sale | null>(null);
   const closeDone = useCallback(() => setDone(null), []);
+  const shiftId = useShift().data?.shift?.id ?? null;
+  useEffect(() => { if (!shiftId) { setCart([]); setCartOpen(false); } }, [shiftId]);
   // Phones: the cart opens full screen from the bottom bar.
   const [cartOpen, setCartOpen] = useState(false);
 
@@ -75,11 +79,13 @@ export function PosPage() {
 
   if (!can(POS.open)) return <Forbidden />;
   if (!me.activeBranchId) return <EmptyState title="Choose a branch" description="Pick the branch you are billing in from the selector at the top." />;
-  if (q.isLoading) return <Spinner />;
+  if (q.isLoading || shift.isLoading) return <Spinner />;
   if (q.error) return <ErrorState error={q.error} onRetry={q.refetch} />;
 
+  const dayOpen = !!shift.data?.shift;
   return (
     <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
+      {!dayOpen && <DayOpenScreen />}
       <section className={clsx('min-w-0 flex-1 space-y-3', cart.length > 0 && 'pb-24 lg:pb-0')}>
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative w-full flex-1 sm:w-auto sm:min-w-[14rem] sm:max-w-md">

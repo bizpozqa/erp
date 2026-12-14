@@ -50,6 +50,13 @@
       "when": 1797272562742,
       "tag": "0006_item_stock",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797276547563,
+      "tag": "0007_pos_shifts",
+      "breakpoints": true
     }
   ]
 }

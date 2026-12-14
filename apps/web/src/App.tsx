@@ -81,6 +81,8 @@ function PublicOnly({ children, platform }: { children: ReactNode; platform?: bo
 function Home() {
   const { me, can } = useAuth();
   if (me?.kind === 'user' && me.restricted) return <Navigate to="/subscription/details" replace />;
+  // Staff without the dashboard (e.g. cashiers) start on the POS till.
+  if (me?.kind === 'user' && !can(P.dashboard.view) && can('pos.module.view')) return <Navigate to="/apps/pos" replace />;
   return <Guard perm={P.dashboard.view}>{can(P.dashboard.view) ? <DashboardPage /> : null}</Guard>;
 }
 

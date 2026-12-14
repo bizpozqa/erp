@@ -1,6 +1,7 @@
 /** Modal dialog and confirmation dialog. */
 import { X } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { Button } from './Button';
 
 export function Modal({ open, onClose, title, children, footer, size = 'md' }: { open: boolean; onClose: () => void; title: string; children: ReactNode; footer?: ReactNode; size?: 'md' | 'lg' }) {
@@ -15,7 +16,8 @@ export function Modal({ open, onClose, title, children, footer, size = 'md' }: {
     };
   }, [open, onClose]);
   if (!open) return null;
-  return (
+  // Portal to <body>: a parent with backdrop-blur (the top bar) would otherwise trap "fixed" positioning.
+  return createPortal(
     <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-label={title}>
       <div className="absolute inset-0 bg-slate-900/40" onClick={onClose} />
       <div className={`relative flex max-h-[92vh] w-full flex-col rounded-t-2xl bg-white shadow-xl sm:rounded-2xl ${size === 'lg' ? 'sm:max-w-3xl' : 'sm:max-w-lg'}`}>
@@ -28,7 +30,8 @@ export function Modal({ open, onClose, title, children, footer, size = 'md' }: {
         <div className="overflow-y-auto px-5 py-4">{children}</div>
         {footer && <div className="flex flex-wrap justify-end gap-2 border-t border-slate-100 px-5 py-3">{footer}</div>}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

@@ -14,7 +14,7 @@ import { badRequest, forbidden, notFound } from '../../core/errors';
 import { idParam, parse } from '../../core/validate';
 import { requirePermission, userCtx } from '../../plugins/guards';
 
-const { catalogItems, categories, paymentTypes, users, posSales, posSaleItems, posSalePayments, branches, itemStock, packageItems } = schema;
+const { catalogItems, categories, paymentTypes, users, posSales, posSaleItems, posSalePayments, branches, itemStock, packageItems, posShifts, tenants } = schema;
 
 const cents = (n: number) => Math.round(n * 100) / 100;
 export const invoiceNo = (n: number) => `INV-${String(n).padStart(6, '0')}`;
@@ -37,7 +37,119 @@ function staffOfBranch(tx: Tx, a: TenantUserContext, branchId: string) {
     .orderBy(asc(users.fullName));
 }
 
+type Shift = typeof posShifts.$inferSelect;
+
+/** The user's open shift at this branch, if any. */
+async function openShift(tx: Tx, a: TenantUserContext, branchId: string): Promise<Shift | null> {
+  const [sh] = await tx.select().from(posShifts)
+    .where(and(eq(posShifts.tenantId, a.tenantId), eq(posShifts.branchId, branchId), eq(posShifts.userId, a.userId), isNull(posShifts.closedAt)));
+  return sh ?? null;
+}
+
+/**
+ * The cashier's own report for one shift: bills, sales, discount, tips, money per payment type
+ * (cash after change given back) and the best-selling service, product and package.
+ */
+async function shiftReport(tx: Tx, a: TenantUserContext, sh: Shift) {
+  const sales = await tx.select().from(posSales).where(and(eq(posSales.tenantId, a.tenantId), eq(posSales.shiftId, sh.id), eq(posSales.status, 'completed')));
+  const ids = sales.map((x) => x.id);
+  const pays = ids.length ? await tx.select().from(posSalePayments).where(inArray(posSalePayments.saleId, ids)).orderBy(asc(posSalePayments.position)) : [];
+  const items = ids.length ? await tx.select().from(posSaleItems).where(inArray(posSaleItems.saleId, ids)) : [];
+  const types = await tx.select({ id: paymentTypes.id, name: paymentTypes.name, method: paymentTypes.method }).from(paymentTypes)
+    .where(and(eq(paymentTypes.tenantId, a.tenantId), isNull(paymentTypes.deletedAt), eq(paymentTypes.status, 'active')))
+    .orderBy(asc(paymentTypes.sortOrder), asc(paymentTypes.name));
+
+  // Every active payment type is listed (0 when unused), plus any used type no longer active.
+  const byType = new Map<string, { name: string; method: string; amount: number }>();
+  for (const t of types) byType.set(t.id, { name: t.name, method: t.method, amount: 0 });
+  const changeLeft = new Map(sales.map((x) => [x.id, Number(x.changeDue ?? 0)]));
+  for (const p of pays) {
+    let amount = Number(p.amount);
+    // Change handed back comes out of the cash taken for that bill.
+    if (p.method === 'cash' && (changeLeft.get(p.saleId) ?? 0) > 0) {
+      const back = Math.min(amount, changeLeft.get(p.saleId)!);
+      amount -= back;
+      changeLeft.set(p.saleId, changeLeft.get(p.saleId)! - back);
+    }
+    const row = byType.get(p.paymentTypeId) ?? { name: p.paymentTypeName, method: p.method, amount: 0 };
+    row.amount = cents(row.amount + amount);
+    byType.set(p.paymentTypeId, row);
+  }
+
+  const top = (kind: string) => {
+    const m = new Map<string, { name: string; quantity: number; amount: number }>();
+    for (const i of items.filter((x) => x.kind === kind)) {
+      const r = m.get(i.itemId) ?? { name: i.name, quantity: 0, amount: 0 };
+      r.quantity += Number(i.quantity);
+      r.amount = cents(r.amount + Number(i.lineTotal));
+      m.set(i.itemId, r);
+    }
+    return [...m.values()].sort((x, y) => y.quantity - x.quantity || y.amount - x.amount)[0] ?? null;
+  };
+  const sum = (f: (x: (typeof sales)[number]) => number) => cents(sales.reduce((acc, x) => acc + f(x), 0));
+  return {
+    shiftId: sh.id, cashier: sh.userName, businessDate: sh.businessDate, openedAt: sh.openedAt, closedAt: sh.closedAt ?? new Date(),
+    bills: sales.length,
+    sales: sum((x) => Number(x.total)),
+    discount: sum((x) => Number(x.discountAmount)),
+    tips: sum((x) => Number(x.tipAmount)),
+    payments: [...byType.values()].map(({ name, method, amount }) => ({ name, method, amount })),
+    topService: top('service'), topProduct: top('product'), topPackage: top('package'),
+  };
+}
+
 export default async function posRoutes(app: FastifyInstance) {
+  /** Day Open / Close: the current user's shift at the active branch. */
+  app.get('/shift', { preHandler: [requirePermission(POS.open)] }, async (req) => {
+    const a = userCtx(req);
+    return withTenant(a.tenantId, async (tx) => {
+      const branchId = await activeBranch(tx, a);
+      return { shift: await openShift(tx, a, branchId), serverTime: new Date() };
+    });
+  });
+
+  app.post('/shift/open', { preHandler: [requirePermission(POS.open)] }, async (req, reply) => {
+    const a = userCtx(req);
+    const sh = await withTenant(a.tenantId, async (tx) => {
+      const branchId = await activeBranch(tx, a);
+      const existing = await openShift(tx, a, branchId);
+      if (existing) return existing;
+      // The business day is today's date where the branch is (branch time zone, else the company's).
+      const [{ day }] = await tx
+        .select({ day: sql<string>`(now() at time zone coalesce(${branches.timezone}, ${tenants.timezone}, 'UTC'))::date::text` })
+        .from(branches).innerJoin(tenants, eq(tenants.id, branches.tenantId))
+        .where(eq(branches.id, branchId));
+      const [row] = await tx.insert(posShifts).values({ tenantId: a.tenantId, branchId, userId: a.userId, userName: a.user.fullName, businessDate: day }).returning();
+      await audit(tx, req, { action: 'pos.shift.open', entityType: 'pos_shift', entityId: row.id, summary: `Day opened by ${a.user.fullName} for ${day}` });
+      return row;
+    });
+    reply.status(201);
+    return { shift: sh };
+  });
+
+  /** The report shown in the Close popup (before the day is closed). */
+  app.get('/shift/report', { preHandler: [requirePermission(POS.open)] }, async (req) => {
+    const a = userCtx(req);
+    return withTenant(a.tenantId, async (tx) => {
+      const sh = await openShift(tx, a, await activeBranch(tx, a));
+      if (!sh) throw badRequest('The day is not open.');
+      return shiftReport(tx, a, sh);
+    });
+  });
+
+  app.post('/shift/close', { preHandler: [requirePermission(POS.open)] }, async (req) => {
+    const a = userCtx(req);
+    return withTenant(a.tenantId, async (tx) => {
+      const sh = await openShift(tx, a, await activeBranch(tx, a));
+      if (!sh) throw badRequest('The day is not open.');
+      const closedAt = new Date();
+      const report = await shiftReport(tx, a, { ...sh, closedAt });
+      await tx.update(posShifts).set({ closedAt, report }).where(eq(posShifts.id, sh.id));
+      await audit(tx, req, { action: 'pos.shift.close', entityType: 'pos_shift', entityId: sh.id, summary: `Day closed by ${a.user.fullName}: ${report.bills} bills, ${report.sales.toFixed(2)}` });
+      return report;
+    });
+  });
+
   /** Everything the billing screen needs in one call. */
   app.get('/catalog', { preHandler: [requirePermission(POS.open)] }, async (req) => {
     const a = userCtx(req);
@@ -73,6 +185,9 @@ export default async function posRoutes(app: FastifyInstance) {
     const body = parse(posSaleSchema, req.body);
     const sale = await withTenant(a.tenantId, async (tx) => {
       const branchId = await activeBranch(tx, a);
+      // Sales belong to the cashier's open day (Day Open → Close).
+      const shift = await openShift(tx, a, branchId);
+      if (!shift) throw badRequest('Open the day first (Day Open).', { code: 'DAY_NOT_OPEN' });
 
       const ids = [...new Set(body.items.map((i) => i.itemId))];
       const found = await tx
@@ -155,7 +270,7 @@ export default async function posRoutes(app: FastifyInstance) {
           paymentTypeId: first.paymentTypeId, paymentTypeName: [...new Set(pays.map((p) => p.paymentTypeName))].join(' + '),
           paymentReference: pays.length === 1 ? first.reference : null,
           amountReceived: paid.toFixed(2), changeDue: change.toFixed(2),
-          notes: body.notes ?? null,
+          notes: body.notes ?? null, shiftId: shift.id, businessDate: shift.businessDate,
         })
         .returning();
       await tx.insert(posSaleItems).values(lines.map((l) => ({ ...l, saleId: s.id })));
