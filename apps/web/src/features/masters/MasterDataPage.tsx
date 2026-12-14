@@ -14,8 +14,8 @@ import { PaymentTypesTab } from './PaymentTypesTab';
 
 const TABS = [
   { key: 'categories', label: 'Categories', perm: P.categories.view },
-  { key: 'products', label: 'Products', perm: P.products.view },
   { key: 'services', label: 'Services', perm: P.services.view },
+  { key: 'products', label: 'Products', perm: P.products.view },
   { key: 'packages', label: 'Packages', perm: P.packages.view },
   { key: 'payment-types', label: 'Payment Types', perm: P.paymentTypes.view },
   { key: 'users', label: 'Users', perm: P.users.view },

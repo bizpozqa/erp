@@ -66,8 +66,8 @@ export const coreModule: ModuleManifest = {
       icon: 'Database',
       children: [
         { key: 'master-categories', label: 'Categories', path: '/masters/categories', permission: P.categories.view },
-        { key: 'master-products', label: 'Products', path: '/masters/products', permission: P.products.view },
         { key: 'master-services', label: 'Services', path: '/masters/services', permission: P.services.view },
+        { key: 'master-products', label: 'Products', path: '/masters/products', permission: P.products.view },
         { key: 'master-packages', label: 'Packages', path: '/masters/packages', permission: P.packages.view },
         { key: 'master-payment-types', label: 'Payment Types', path: '/masters/payment-types', permission: P.paymentTypes.view },
         { key: 'master-users', label: 'Users', path: '/masters/users', permission: P.users.view },

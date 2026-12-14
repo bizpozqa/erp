@@ -89,7 +89,7 @@ export function PosPage() {
               }} />
           </div>
           <div className="flex rounded-lg bg-slate-200 p-0.5" role="group" aria-label="Item type">
-            {(['all', 'product', 'service', 'package'] as const).map((t) => (
+            {(['all', 'service', 'product', 'package'] as const).map((t) => (
               <button key={t} type="button" onClick={() => { setType(t); setCat('All'); }} aria-pressed={type === t}
                 className={clsx('rounded-md px-3 py-1.5 text-sm font-semibold', type === t ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600')}>
                 {t === 'all' ? 'All' : `${KIND[t].label}s`}
