@@ -7,7 +7,7 @@ import { POS } from '@biz/shared';
 import { useQuery } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { CheckCircle2, HandCoins, Minus, Plus, Printer, Search, ShoppingCart, X } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, Button, EmptyState, ErrorState, Forbidden, Input, Modal, Select, Spinner, toast } from '../../components/ui';
 import { api, ApiError } from '../../lib/api';
 import { useAuth, useTenantMe } from '../../lib/auth';
@@ -47,6 +47,7 @@ export function PosPage() {
   const [askStaff, setAskStaff] = useState<{ item: Item } | { line: Line } | null>(null);
   const [checkout, setCheckout] = useState(false);
   const [done, setDone] = useState<Sale | null>(null);
+  const closeDone = useCallback(() => setDone(null), []);
   // Phones: the cart opens full screen from the bottom bar.
   const [cartOpen, setCartOpen] = useState(false);
 
@@ -204,7 +205,7 @@ export function PosPage() {
           }}
         />
       )}
-      <ReceiptModal sale={done} fmt={fmt} company={me.tenant.name} onClose={() => setDone(null)} />
+      <SavedNotice sale={done} fmt={fmt} company={me.tenant.name} onClose={closeDone} />
     </div>
   );
 }
@@ -324,7 +325,6 @@ function CheckoutModal({ cart, subtotal, catalog, fmt, onClose, onDone }: {
         tip: tipAmount > 0 ? { amount: tipAmount, staffUserId: tipStaff || null } : null,
         payments,
       });
-      toast.success(`Sale ${sale.invoiceNo} saved`);
       onDone(sale);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'The sale could not be saved.');
@@ -442,10 +442,9 @@ function CheckoutModal({ cart, subtotal, catalog, fmt, onClose, onDone }: {
   );
 }
 
-function ReceiptModal({ sale, fmt, company, onClose }: { sale: Sale | null; fmt: (n: number | string) => string; company: string; onClose: () => void }) {
-  if (!sale) return null;
+/** Opens the receipt in a small window and prints it. */
+function printReceipt(sale: Sale, fmt: (n: number | string) => string, company: string) {
   const tip = Number(sale.tipAmount);
-  const print = () => {
     const w = window.open('', '_blank', 'width=380,height=600');
     if (!w) return toast.error('Allow pop-ups to print the receipt.');
     const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
@@ -462,24 +461,36 @@ function ReceiptModal({ sale, fmt, company, onClose }: { sale: Sale | null; fmt:
     w.document.close();
     w.focus();
     w.print();
-  };
+}
+
+/**
+ * After a sale the till is ready for the next customer at once; this notification at the
+ * bottom confirms the invoice (and the change to give) and offers to print. It hides itself.
+ */
+function SavedNotice({ sale, fmt, company, onClose }: { sale: Sale | null; fmt: (n: number | string) => string; company: string; onClose: () => void }) {
+  useEffect(() => {
+    if (!sale) return;
+    const t = setTimeout(onClose, 8000);
+    return () => clearTimeout(t);
+  }, [sale, onClose]);
+  if (!sale) return null;
+  const change = Number(sale.changeDue);
   return (
-    <Modal open onClose={onClose} title="Sale complete"
-      footer={<><Button variant="secondary" icon={<Printer className="h-4 w-4" />} onClick={print}>Print receipt</Button><Button onClick={onClose}>New sale</Button></>}>
-      <div className="text-center">
-        <CheckCircle2 className="mx-auto h-12 w-12 text-green-600" />
-        <p className="mt-2 text-lg font-bold">{sale.invoiceNo} · {fmt(sale.total)}</p>
-        <p className="text-sm text-slate-600">
-          Paid: {sale.payments.map((p) => `${p.paymentTypeName} ${fmt(p.amount)}${p.reference ? ` (${p.reference})` : ''}`).join(' + ')}
+    <div role="status" aria-live="polite"
+      className="fixed bottom-4 left-1/2 z-[60] flex w-[calc(100%-1.5rem)] max-w-md -translate-x-1/2 items-center gap-3 rounded-2xl bg-green-900 px-3.5 py-3 text-white shadow-2xl">
+      <CheckCircle2 className="h-7 w-7 shrink-0 text-green-400" />
+      <div className="min-w-0 flex-1 text-sm leading-snug">
+        <p className="font-bold">Invoice {sale.invoiceNo} saved</p>
+        <p className="truncate text-[13px] text-white/85">
+          {fmt(sale.total)} · {sale.payments.map((p) => p.paymentTypeName).join(' + ')}
+          {change > 0 && <> · <span className="font-semibold text-green-300">Change {fmt(change)}</span></>}
         </p>
-        {Number(sale.changeDue) > 0 && <p className="mt-1 font-semibold text-green-700">Change to give: {fmt(sale.changeDue ?? 0)}</p>}
-        {tip > 0 && <p className="mt-1 text-sm text-amber-700">Tip {fmt(tip)} {sale.tipStaffName ? `for ${sale.tipStaffName}` : '(shared)'}</p>}
-        {sale.items.some((i) => i.staffName) && (
-          <ul className="mt-3 space-y-0.5 text-sm text-slate-600">
-            {sale.items.filter((i) => i.staffName).map((i) => <li key={i.id}>{i.name}: {i.staffName}</li>)}
-          </ul>
-        )}
       </div>
-    </Modal>
+      <button type="button" onClick={() => printReceipt(sale, fmt, company)}
+        className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-white/40 px-3 text-[13px] font-semibold hover:bg-white/10">
+        <Printer className="h-4 w-4" /> Print
+      </button>
+      <button type="button" onClick={onClose} aria-label="Dismiss" className="shrink-0 rounded-lg p-1 text-white/80 hover:bg-white/10"><X className="h-4 w-4" /></button>
+    </div>
   );
 }
