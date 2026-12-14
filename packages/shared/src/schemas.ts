@@ -295,7 +295,7 @@ export const posSaleSchema = z.object({
     .array(z.object({
       itemId: z.string().uuid(),
       quantity: z.coerce.number().positive('Must be more than 0').max(100_000),
-      /** Who performs the service (required for services). */
+      /** Staff member for the line (required for services and packages). */
       staffUserId: z.string().uuid().optional().nullable(),
     }))
     .min(1, 'The cart is empty.')

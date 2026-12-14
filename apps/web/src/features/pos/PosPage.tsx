@@ -1,0 +1,355 @@
+/**
+ * POS Billing: tiles of products, services and packages by category, a cart on the right,
+ * a staff picker for services and packages, and checkout with discount and payment type.
+ * The server recalculates every price and total; the numbers here are only a preview.
+ */
+import { POS } from '@biz/shared';
+import { useQuery } from '@tanstack/react-query';
+import clsx from 'clsx';
+import { CheckCircle2, Minus, Plus, Printer, Search, ShoppingCart, X } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { Alert, Button, EmptyState, ErrorState, Forbidden, Input, Modal, Spinner, toast } from '../../components/ui';
+import { api, ApiError } from '../../lib/api';
+import { useAuth, useTenantMe } from '../../lib/auth';
+
+type Kind = 'product' | 'service' | 'package';
+interface Item { id: string; kind: Kind; code: string; name: string; price: string; barcode: string | null; category: string | null }
+interface PayType { id: string; name: string; code: string; method: string; requiresReference: boolean }
+interface Staff { id: string; fullName: string }
+interface Catalog { items: Item[]; paymentTypes: PayType[]; staff: Staff[]; canDiscount: boolean }
+interface Line { key: number; item: Item; qty: number; staff: Staff | null }
+interface Sale {
+  id: string; invoiceNo: string; branchName: string; cashierName: string; createdAt: string; subtotal: string; discountAmount: string; total: string;
+  paymentTypeName: string; paymentReference: string | null; amountReceived: string | null; changeDue: string | null;
+  items: { id: string; name: string; code: string; quantity: string; unitPrice: string; lineTotal: string; staffName: string | null }[];
+}
+
+const KIND: Record<Kind, { label: string; cls: string }> = {
+  product: { label: 'Product', cls: 'bg-brand-50 text-brand-700' },
+  service: { label: 'Service', cls: 'bg-violet-50 text-violet-700' },
+  package: { label: 'Package', cls: 'bg-orange-50 text-orange-700' },
+};
+const cents = (n: number) => Math.round(n * 100) / 100;
+let nextKey = 1;
+
+export function PosPage() {
+  const { can } = useAuth();
+  const me = useTenantMe();
+  const cur = me.tenant.currency;
+  const fmt = (n: number | string) => `${cur} ${Number(n).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const q = useQuery({ queryKey: ['pos', 'catalog', me.activeBranchId], queryFn: () => api.get<Catalog>('/api/pos/catalog'), enabled: !!me.activeBranchId });
+
+  const [type, setType] = useState<'all' | Kind>('all');
+  const [cat, setCat] = useState('All');
+  const [search, setSearch] = useState('');
+  const [cart, setCart] = useState<Line[]>([]);
+  const [askStaff, setAskStaff] = useState<{ item: Item } | { line: Line } | null>(null);
+  const [checkout, setCheckout] = useState(false);
+  const [done, setDone] = useState<Sale | null>(null);
+
+  const items = q.data?.items ?? [];
+  const byType = useMemo(() => items.filter((i) => type === 'all' || i.kind === type), [items, type]);
+  const cats = useMemo(() => {
+    const names = [...new Set(byType.map((i) => i.category ?? 'Other'))].sort();
+    return ['All', ...names].map((c) => ({ name: c, count: byType.filter((i) => c === 'All' || (i.category ?? 'Other') === c).length }));
+  }, [byType]);
+  const activeCat = cats.some((c) => c.name === cat) ? cat : 'All';
+  const s = search.trim().toLowerCase();
+  const shown = byType.filter((i) => (activeCat === 'All' || (i.category ?? 'Other') === activeCat) && (!s || `${i.name} ${i.code} ${i.barcode ?? ''}`.toLowerCase().includes(s)));
+
+  const add = (item: Item, staff: Staff | null) =>
+    setCart((c) => {
+      const same = c.find((l) => l.item.id === item.id && (l.staff?.id ?? null) === (staff?.id ?? null));
+      return same ? c.map((l) => (l === same ? { ...l, qty: l.qty + 1 } : l)) : [...c, { key: nextKey++, item, qty: 1, staff }];
+    });
+  const tap = (item: Item) => (item.kind === 'product' ? add(item, null) : setAskStaff({ item }));
+  const subtotal = cents(cart.reduce((sum, l) => sum + Number(l.item.price) * l.qty, 0));
+  const count = cart.reduce((n, l) => n + l.qty, 0);
+
+  if (!can(POS.open)) return <Forbidden />;
+  if (!me.activeBranchId) return <EmptyState title="Choose a branch" description="Pick the branch you are billing in from the selector at the top." />;
+  if (q.isLoading) return <Spinner />;
+  if (q.error) return <ErrorState error={q.error} onRetry={q.refetch} />;
+
+  return (
+    <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
+      <section className="min-w-0 flex-1 space-y-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative min-w-[14rem] flex-1 sm:max-w-md">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search name, code or scan barcode" className="h-11 pl-9" aria-label="Search items" autoFocus
+              onKeyDown={(e) => {
+                if (e.key !== 'Enter') return;
+                const hit = items.find((i) => i.barcode && i.barcode === search.trim()) ?? (shown.length === 1 ? shown[0] : undefined);
+                if (hit) { tap(hit); setSearch(''); }
+              }} />
+          </div>
+          <div className="flex rounded-lg bg-slate-200 p-0.5" role="group" aria-label="Item type">
+            {(['all', 'product', 'service', 'package'] as const).map((t) => (
+              <button key={t} type="button" onClick={() => { setType(t); setCat('All'); }} aria-pressed={type === t}
+                className={clsx('rounded-md px-3 py-1.5 text-sm font-semibold', type === t ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600')}>
+                {t === 'all' ? 'All' : `${KIND[t].label}s`}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="flex gap-2 overflow-x-auto pb-1" role="group" aria-label="Categories">
+          {cats.map((c) => (
+            <button key={c.name} type="button" onClick={() => setCat(c.name)} aria-pressed={activeCat === c.name}
+              className={clsx('min-h-[40px] whitespace-nowrap rounded-full border px-4 text-sm font-semibold', activeCat === c.name ? 'border-brand-600 bg-brand-600 text-white' : 'border-slate-200 bg-white text-slate-700 hover:border-brand-200')}>
+              {c.name} <span className="font-medium opacity-70">{c.count}</span>
+            </button>
+          ))}
+        </div>
+        {shown.length ? (
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-2.5">
+            {shown.map((i) => (
+              <button key={i.id} type="button" onClick={() => tap(i)} aria-label={`Add ${i.name}`}
+                className="flex min-h-[120px] flex-col gap-1.5 rounded-xl border border-slate-200 bg-white p-3 text-left transition hover:border-brand-200 hover:shadow-md active:scale-[.98]">
+                <span className={clsx('self-start rounded-full px-2 py-0.5 text-[11px] font-semibold', KIND[i.kind].cls)}>{KIND[i.kind].label}</span>
+                <span className="text-sm font-semibold leading-snug text-slate-900">{i.name}</span>
+                <span className="text-xs text-slate-500">{i.code}{i.category ? ` · ${i.category}` : ''}</span>
+                <span className="mt-auto text-[15px] font-bold text-brand-700">{fmt(i.price)}</span>
+              </button>
+            ))}
+          </div>
+        ) : (
+          <EmptyState title={items.length ? 'No items match' : 'Nothing to sell yet'} description={items.length ? 'Try another category or search.' : 'Add products, services and packages in Masters first.'} />
+        )}
+      </section>
+
+      <aside aria-label="Cart" className="flex w-full flex-col rounded-xl border border-slate-200 bg-white lg:sticky lg:top-20 lg:h-[calc(100vh-6.5rem)] lg:w-[370px] lg:shrink-0">
+        <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
+          <h2 className="flex items-center gap-2 font-semibold text-slate-900"><ShoppingCart className="h-4 w-4" /> Cart <span className="text-sm font-medium text-slate-500">({count} items)</span></h2>
+          {cart.length > 0 && <button type="button" onClick={() => setCart([])} className="text-sm font-medium text-red-700 hover:underline">Clear</button>}
+        </div>
+        <div className="flex-1 overflow-y-auto px-4">
+          {!cart.length && <p className="py-12 text-center text-sm text-slate-500">Tap an item to add it to the bill.</p>}
+          {cart.map((l) => (
+            <div key={l.key} className="flex gap-3 border-b border-slate-100 py-3">
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium text-slate-900">{l.item.name}</p>
+                <p className="text-xs text-slate-500">{fmt(l.item.price)} each</p>
+                {l.staff && (
+                  <button type="button" onClick={() => setAskStaff({ line: l })} className="mt-1 rounded-full bg-violet-50 px-2.5 py-0.5 text-xs font-medium text-violet-700 hover:bg-violet-100">
+                    Staff: {l.staff.fullName} (change)
+                  </button>
+                )}
+              </div>
+              <div className="flex flex-col items-end gap-1.5">
+                <span className="text-sm font-semibold">{fmt(cents(Number(l.item.price) * l.qty))}</span>
+                <div className="flex items-center gap-1">
+                  <IconBtn label="Less" onClick={() => setCart((c) => c.map((x) => (x === l ? { ...x, qty: x.qty - 1 } : x)).filter((x) => x.qty > 0))}><Minus className="h-3.5 w-3.5" /></IconBtn>
+                  <span className="w-6 text-center text-sm">{l.qty}</span>
+                  <IconBtn label="More" onClick={() => setCart((c) => c.map((x) => (x === l ? { ...x, qty: x.qty + 1 } : x)))}><Plus className="h-3.5 w-3.5" /></IconBtn>
+                  <IconBtn label="Remove" danger onClick={() => setCart((c) => c.filter((x) => x !== l))}><X className="h-3.5 w-3.5" /></IconBtn>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+        <div className="space-y-1.5 border-t border-slate-200 p-4 text-sm">
+          <div className="flex justify-between text-slate-600"><span>Subtotal</span><span>{fmt(subtotal)}</span></div>
+          <div className="flex justify-between text-lg font-bold text-slate-900"><span>Total</span><span>{fmt(subtotal)}</span></div>
+          <p className="text-xs text-slate-500">Discount is added at checkout.</p>
+          <Button className="mt-2 h-12 w-full text-base" disabled={!cart.length} onClick={() => setCheckout(true)}>Checkout · {fmt(subtotal)}</Button>
+        </div>
+      </aside>
+
+      <StaffModal
+        target={askStaff}
+        staff={q.data?.staff ?? []}
+        onClose={() => setAskStaff(null)}
+        onPick={(st) => {
+          if (!askStaff) return;
+          if ('item' in askStaff) add(askStaff.item, st);
+          else setCart((c) => c.map((x) => (x.key === askStaff.line.key ? { ...x, staff: st } : x)));
+          setAskStaff(null);
+        }}
+      />
+      {checkout && (
+        <CheckoutModal
+          cart={cart}
+          subtotal={subtotal}
+          catalog={q.data!}
+          fmt={fmt}
+          onClose={() => setCheckout(false)}
+          onDone={(sale) => {
+            setCheckout(false);
+            setCart([]);
+            setDone(sale);
+          }}
+        />
+      )}
+      <ReceiptModal sale={done} fmt={fmt} company={me.tenant.name} onClose={() => setDone(null)} />
+    </div>
+  );
+}
+
+function IconBtn({ label, onClick, danger, children }: { label: string; onClick: () => void; danger?: boolean; children: React.ReactNode }) {
+  return (
+    <button type="button" aria-label={label} onClick={onClick}
+      className={clsx('flex h-8 w-8 items-center justify-center rounded-lg border bg-white', danger ? 'border-red-200 text-red-700 hover:bg-red-50' : 'border-slate-300 hover:bg-slate-50')}>
+      {children}
+    </button>
+  );
+}
+
+function StaffModal({ target, staff, onClose, onPick }: { target: { item: Item } | { line: Line } | null; staff: Staff[]; onClose: () => void; onPick: (s: Staff) => void }) {
+  const [q, setQ] = useState('');
+  const item = target ? ('item' in target ? target.item : target.line.item) : null;
+  const list = staff.filter((s) => !q || s.fullName.toLowerCase().includes(q.toLowerCase()));
+  return (
+    <Modal open={!!target} onClose={onClose} title="Choose the staff member" footer={<Button variant="secondary" onClick={onClose}>Cancel</Button>}>
+      {item && <p className="-mt-1 mb-3 text-sm text-slate-500">{item.name}</p>}
+      {staff.length > 8 && <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search staff" className="mb-3" aria-label="Search staff" />}
+      {!staff.length && <Alert tone="warning">No active staff work in this branch. Assign users to the branch in Users.</Alert>}
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        {list.map((s) => (
+          <button key={s.id} type="button" onClick={() => onPick(s)}
+            className="flex min-h-[52px] items-center gap-3 rounded-lg border border-slate-200 p-2.5 text-left hover:border-brand-600 hover:bg-brand-50">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-violet-100 text-xs font-bold text-violet-700">
+              {s.fullName.split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase()}
+            </span>
+            <span className="text-sm font-medium text-slate-800">{s.fullName}</span>
+          </button>
+        ))}
+      </div>
+    </Modal>
+  );
+}
+
+function CheckoutModal({ cart, subtotal, catalog, fmt, onClose, onDone }: {
+  cart: Line[]; subtotal: number; catalog: Catalog; fmt: (n: number | string) => string; onClose: () => void; onDone: (s: Sale) => void;
+}) {
+  const [mode, setMode] = useState<'percent' | 'amount'>('percent');
+  const [disc, setDisc] = useState('');
+  const [payId, setPayId] = useState(catalog.paymentTypes[0]?.id ?? '');
+  const [reference, setReference] = useState('');
+  const [received, setReceived] = useState('');
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const pt = catalog.paymentTypes.find((p) => p.id === payId);
+  const dv = Number(disc) || 0;
+  const discError = mode === 'percent' && dv > 100 ? 'A percentage discount cannot be more than 100%.' : mode === 'amount' && dv > subtotal ? 'The discount cannot be more than the subtotal.' : '';
+  const discount = discError ? 0 : cents(mode === 'percent' ? (subtotal * dv) / 100 : dv);
+  const total = cents(subtotal - discount);
+  const rec = received === '' ? null : Number(received);
+
+  const complete = async () => {
+    setError('');
+    if (discError) return setError('Fix the discount first.');
+    if (!pt) return setError('Choose a payment type.');
+    if (pt.requiresReference && !reference.trim()) return setError(`Enter the ${pt.name} reference number.`);
+    if (pt.method === 'cash' && rec !== null && rec < total) return setError('The amount received is less than the total.');
+    setSaving(true);
+    try {
+      const sale = await api.post<Sale>('/api/pos/sales', {
+        items: cart.map((l) => ({ itemId: l.item.id, quantity: l.qty, staffUserId: l.staff?.id ?? null })),
+        discount: dv > 0 ? { type: mode, value: dv } : null,
+        paymentTypeId: pt.id,
+        reference: reference.trim() || null,
+        amountReceived: pt.method === 'cash' ? rec : null,
+      });
+      toast.success(`Sale ${sale.invoiceNo} saved`);
+      onDone(sale);
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : 'The sale could not be saved.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Modal open onClose={onClose} title="Checkout"
+      footer={<><Button variant="secondary" onClick={onClose}>Back</Button><Button onClick={complete} loading={saving} className="bg-green-600 hover:bg-green-700">Complete sale · {fmt(total)}</Button></>}>
+      <div className="space-y-5 text-sm">
+        {catalog.canDiscount && (
+          <div>
+            <p className="mb-2 font-semibold text-slate-800">Discount</p>
+            <div className="flex items-center gap-2">
+              <div className="flex rounded-lg bg-slate-200 p-0.5" role="group" aria-label="Discount type">
+                {(['percent', 'amount'] as const).map((m) => (
+                  <button key={m} type="button" onClick={() => setMode(m)} aria-pressed={mode === m}
+                    className={clsx('rounded-md px-4 py-2 text-sm font-semibold', mode === m ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600')}>
+                    {m === 'percent' ? '%' : 'Amount'}
+                  </button>
+                ))}
+              </div>
+              <Input type="number" min="0" step="0.01" inputMode="decimal" value={disc} onChange={(e) => setDisc(e.target.value)} placeholder={mode === 'percent' ? 'e.g. 10 (%)' : 'e.g. 50'} className="h-11" aria-label="Discount value" invalid={!!discError} />
+            </div>
+            {discError && <p className="mt-1 text-xs text-red-700">{discError}</p>}
+          </div>
+        )}
+        <div>
+          <p className="mb-2 font-semibold text-slate-800">Payment type</p>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+            {catalog.paymentTypes.map((p) => (
+              <button key={p.id} type="button" onClick={() => { setPayId(p.id); setError(''); }} aria-pressed={p.id === payId}
+                className={clsx('min-h-[60px] rounded-lg border text-[15px] font-bold', p.id === payId ? 'border-2 border-brand-600 bg-brand-50 text-brand-700' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50')}>
+                {p.name}
+              </button>
+            ))}
+          </div>
+          {!catalog.paymentTypes.length && <Alert tone="warning">No payment types yet. Add them in Masters › Payment Types.</Alert>}
+        </div>
+        {pt?.method === 'cash' && (
+          <label className="block font-medium text-slate-700">
+            Amount received
+            <Input type="number" min="0" step="0.01" inputMode="decimal" value={received} onChange={(e) => setReceived(e.target.value)} placeholder={total.toFixed(2)} className="mt-1 h-11" />
+            {rec !== null && rec >= total && <span className="mt-1 block font-semibold text-green-700">Change to give: {fmt(cents(rec - total))}</span>}
+          </label>
+        )}
+        {pt?.requiresReference && (
+          <label className="block font-medium text-slate-700">
+            {pt.name} reference number
+            <Input value={reference} onChange={(e) => setReference(e.target.value)} placeholder="Required" className="mt-1 h-11" />
+          </label>
+        )}
+        <div className="space-y-1 rounded-lg bg-slate-50 p-3">
+          <div className="flex justify-between text-slate-600"><span>Subtotal</span><span>{fmt(subtotal)}</span></div>
+          <div className="flex justify-between text-slate-600"><span>Discount{discount > 0 && mode === 'percent' ? ` (${dv}%)` : ''}</span><span>− {fmt(discount)}</span></div>
+          <div className="flex justify-between text-lg font-bold text-slate-900"><span>To pay</span><span>{fmt(total)}</span></div>
+        </div>
+        {error && <Alert tone="error">{error}</Alert>}
+      </div>
+    </Modal>
+  );
+}
+
+function ReceiptModal({ sale, fmt, company, onClose }: { sale: Sale | null; fmt: (n: number | string) => string; company: string; onClose: () => void }) {
+  if (!sale) return null;
+  const print = () => {
+    const w = window.open('', '_blank', 'width=380,height=600');
+    if (!w) return toast.error('Allow pop-ups to print the receipt.');
+    const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+    const rows = sale.items.map((i) => `<tr><td>${esc(i.name)}${i.staffName ? `<br><small>Staff: ${esc(i.staffName)}</small>` : ''}</td><td>${Number(i.quantity)}</td><td style="text-align:right">${esc(fmt(i.lineTotal))}</td></tr>`).join('');
+    w.document.write(`<!doctype html><title>${esc(sale.invoiceNo)}</title><style>body{font:13px system-ui;margin:16px}table{width:100%;border-collapse:collapse}td{padding:4px 0;vertical-align:top}h1{font-size:16px;margin:0}.r{text-align:right}.t td{border-top:1px solid #000}</style>
+      <h1>${esc(company)}</h1><div>${esc(sale.branchName)}</div><div>${esc(sale.invoiceNo)} · ${esc(new Date(sale.createdAt).toLocaleString())}</div><div>Cashier: ${esc(sale.cashierName)}</div><hr>
+      <table>${rows}<tr class="t"><td>Subtotal</td><td></td><td class="r">${esc(fmt(sale.subtotal))}</td></tr>
+      ${Number(sale.discountAmount) ? `<tr><td>Discount</td><td></td><td class="r">− ${esc(fmt(sale.discountAmount))}</td></tr>` : ''}
+      <tr><td><b>Total</b></td><td></td><td class="r"><b>${esc(fmt(sale.total))}</b></td></tr>
+      <tr><td>Paid by ${esc(sale.paymentTypeName)}${sale.paymentReference ? ` (${esc(sale.paymentReference)})` : ''}</td><td></td><td class="r">${sale.amountReceived ? esc(fmt(sale.amountReceived)) : ''}</td></tr>
+      ${sale.changeDue && Number(sale.changeDue) ? `<tr><td>Change</td><td></td><td class="r">${esc(fmt(sale.changeDue))}</td></tr>` : ''}</table><p style="text-align:center">Thank you!</p>`);
+    w.document.close();
+    w.focus();
+    w.print();
+  };
+  return (
+    <Modal open onClose={onClose} title="Sale complete"
+      footer={<><Button variant="secondary" icon={<Printer className="h-4 w-4" />} onClick={print}>Print receipt</Button><Button onClick={onClose}>New sale</Button></>}>
+      <div className="text-center">
+        <CheckCircle2 className="mx-auto h-12 w-12 text-green-600" />
+        <p className="mt-2 text-lg font-bold">{sale.invoiceNo} · {fmt(sale.total)}</p>
+        <p className="text-sm text-slate-600">Paid by {sale.paymentTypeName}{sale.paymentReference ? ` (${sale.paymentReference})` : ''}</p>
+        {sale.changeDue && Number(sale.changeDue) > 0 && <p className="mt-1 font-semibold text-green-700">Change to give: {fmt(sale.changeDue)}</p>}
+        {sale.items.some((i) => i.staffName) && (
+          <ul className="mt-3 space-y-0.5 text-sm text-slate-600">
+            {sale.items.filter((i) => i.staffName).map((i) => <li key={i.id}>{i.name}: {i.staffName}</li>)}
+          </ul>
+        )}
+      </div>
+    </Modal>
+  );
+}
+

@@ -83,7 +83,8 @@ export default async function posRoutes(app: FastifyInstance) {
 
       const lines = body.items.map((i, position) => {
         const item = byId.get(i.itemId)!;
-        if (item.kind === 'service' && !i.staffUserId) throw badRequest(`Choose who does the service "${item.name}".`);
+        // Services and packages are delivered by a staff member, so the till asks who.
+        if (item.kind !== 'product' && !i.staffUserId) throw badRequest(`Choose the staff member for "${item.name}".`);
         if (i.staffUserId && !staffById.has(i.staffUserId)) throw badRequest(`The staff member chosen for "${item.name}" does not work in this branch.`);
         if (item.kind !== 'product' && !Number.isInteger(i.quantity)) throw badRequest(`${item.name}: services and packages are sold in whole numbers.`);
         const unit = Number(item.price);

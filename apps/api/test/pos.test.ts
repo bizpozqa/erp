@@ -57,14 +57,15 @@ describe('POS sale', () => {
     expect(s.total).toBe('1395.00');
     expect(s.changeDue).toBe('105.00');
     expect(s.items[1].staffName).toBe('Dana Downtown');
-    const r2 = await owner.post('/api/pos/sales', { items: [{ itemId: ids.PK01, quantity: 1 }], discount: { type: 'amount', value: 100 }, paymentTypeId: pay.FAWRAN, reference: 'FW123' });
+    expect((await owner.post('/api/pos/sales', { items: [{ itemId: ids.PK01, quantity: 1 }], paymentTypeId: pay.CASH })).statusCode).toBe(400);
+    const r2 = await owner.post('/api/pos/sales', { items: [{ itemId: ids.PK01, quantity: 1, staffUserId: seed.acme.users.bmDowntown }], discount: { type: 'amount', value: 100 }, paymentTypeId: pay.FAWRAN, reference: 'FW123' });
     expect(r2.json().invoiceNo).toBe('INV-000002');
     expect(r2.json().total).toBe('2900.00');
   });
 
   it('refuses bad sales', async () => {
     const base = { paymentTypeId: pay.CASH };
-    expect((await owner.post('/api/pos/sales', { ...base, items: [{ itemId: ids.SV01, quantity: 1 }] })).json().error.message).toContain('Choose who');
+    expect((await owner.post('/api/pos/sales', { ...base, items: [{ itemId: ids.SV01, quantity: 1 }] })).json().error.message).toContain('Choose the staff');
     expect((await owner.post('/api/pos/sales', { ...base, items: [{ itemId: ids.SV01, quantity: 1, staffUserId: seed.acme.users.cashierMall }] })).statusCode).toBe(400);
     expect((await owner.post('/api/pos/sales', { ...base, items: [{ itemId: ids.BP01, quantity: 1 }], discount: { type: 'percent', value: 120 } })).statusCode).toBe(400);
     expect((await owner.post('/api/pos/sales', { ...base, items: [{ itemId: ids.BP01, quantity: 1 }], discount: { type: 'amount', value: 5000 } })).statusCode).toBe(400);

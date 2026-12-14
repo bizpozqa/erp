@@ -20,6 +20,7 @@ import { MasterDataPage } from './features/masters/MasterDataPage';
 import { ModuleConfigPage } from './features/modules/ModuleConfigPage';
 import { ModuleOverviewPage } from './features/modules/ModuleOverviewPage';
 import { ModulePlaceholderPage } from './features/modules/ModulePlaceholderPage';
+import { PosPage } from './features/pos/PosPage';
 import { PlatformAuditPage } from './features/platform/PlatformAuditPage';
 import { PlatformDashboardPage } from './features/platform/PlatformDashboardPage';
 import { GlobalUsersPage } from './features/platform/GlobalUsersPage';
@@ -122,6 +123,7 @@ export function App() {
         <Route path="masters/:tab" element={<MasterDataPage />} />
         <Route path="modules" element={<Guard perm={P.modules.view}><ModuleOverviewPage /></Guard>} />
         <Route path="modules/configuration" element={<Guard perm={P.modules.configure}><ModuleConfigPage /></Guard>} />
+        <Route path="apps/pos" element={<PosPage />} />
         <Route path="apps/:key" element={<ModulePlaceholderPage />} />
         <Route path="settings/general" element={<Guard perm={P.settingsGeneral.view}><GeneralSettingsPage /></Guard>} />
         <Route path="settings/localization" element={<Guard perm={P.settingsLocalization.view}><LocalizationSettingsPage /></Guard>} />
