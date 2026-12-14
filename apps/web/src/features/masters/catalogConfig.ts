@@ -18,11 +18,13 @@ export interface CatalogRow {
   durationMinutes: number | null;
   validityDays: number | null;
   status: string;
+  /** Products: stock in the current branch; null = not tracked. */
+  stock?: number | null;
   componentsText?: string;
   components?: { code: string; name: string; quantity: string }[];
 }
 
-export type FieldKey = 'code' | 'name' | 'categoryId' | 'unit' | 'price' | 'cost' | 'taxRate' | 'barcode' | 'durationMinutes' | 'validityDays' | 'components' | 'description' | 'status';
+export type FieldKey = 'code' | 'name' | 'categoryId' | 'unit' | 'price' | 'cost' | 'taxRate' | 'barcode' | 'durationMinutes' | 'validityDays' | 'components' | 'description' | 'status' | 'stock';
 
 export interface CatalogConfig {
   kind: CatalogKind;
@@ -62,11 +64,11 @@ export const CATALOG: Record<CatalogKind, CatalogConfig> = {
     codeLabel: 'SKU',
     perms: P.products,
     searchHint: 'Search SKU, name, category or barcode',
-    fields: ['code', 'name', 'categoryId', 'unit', 'price', 'cost', 'taxRate', 'barcode', 'status', 'description'],
-    sheet: [pc.code, pc.name, pc.category, { key: 'unit', title: 'Unit', width: 8 }, pc.price, pc.cost, pc.taxRate, { key: 'barcode', title: 'Barcode', width: 16 }, pc.description, pc.status],
+    fields: ['code', 'name', 'categoryId', 'unit', 'price', 'cost', 'taxRate', 'barcode', 'stock', 'status', 'description'],
+    sheet: [pc.code, pc.name, pc.category, { key: 'unit', title: 'Unit', width: 8 }, pc.price, pc.cost, pc.taxRate, { key: 'barcode', title: 'Barcode', width: 16 }, { key: 'stock', title: 'Stock', width: 10 }, pc.description, pc.status],
     examples: [
-      { code: 'BP01', name: 'POS terminal 15"', category: 'Hardware', unit: 'pcs', price: 2450, cost: 1900, taxRate: 0, barcode: '6291234567890', status: 'Active' },
-      { code: 'BP02', name: 'Thermal receipt printer', category: 'Hardware', unit: 'pcs', price: 650, status: 'Active' },
+      { code: 'BP01', name: 'POS terminal 15"', category: 'Hardware', unit: 'pcs', price: 2450, cost: 1900, taxRate: 0, barcode: '6291234567890', stock: 12, status: 'Active' },
+      { code: 'BP02', name: 'Thermal receipt printer', category: 'Hardware', unit: 'pcs', price: 650, stock: 4, status: 'Active' },
     ],
   },
   service: {

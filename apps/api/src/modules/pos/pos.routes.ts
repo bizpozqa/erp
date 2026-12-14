@@ -14,7 +14,7 @@ import { badRequest, forbidden, notFound } from '../../core/errors';
 import { idParam, parse } from '../../core/validate';
 import { requirePermission, userCtx } from '../../plugins/guards';
 
-const { catalogItems, categories, paymentTypes, users, posSales, posSaleItems, posSalePayments, branches } = schema;
+const { catalogItems, categories, paymentTypes, users, posSales, posSaleItems, posSalePayments, branches, itemStock, packageItems } = schema;
 
 const cents = (n: number) => Math.round(n * 100) / 100;
 export const invoiceNo = (n: number) => `INV-${String(n).padStart(6, '0')}`;
@@ -47,9 +47,12 @@ export default async function posRoutes(app: FastifyInstance) {
         .select({
           id: catalogItems.id, kind: catalogItems.kind, code: catalogItems.code, name: catalogItems.name, price: catalogItems.price,
           barcode: catalogItems.barcode, categoryId: catalogItems.categoryId, category: categories.name,
+          // Stock in this branch; null when the product's stock is not tracked.
+          stock: sql<string | null>`${itemStock.quantity}`,
         })
         .from(catalogItems)
         .leftJoin(categories, eq(categories.id, catalogItems.categoryId))
+        .leftJoin(itemStock, and(eq(itemStock.itemId, catalogItems.id), eq(itemStock.branchId, branchId)))
         .where(and(eq(catalogItems.tenantId, a.tenantId), isNull(catalogItems.deletedAt), eq(catalogItems.status, 'active')))
         .orderBy(asc(catalogItems.name));
       const pay = await tx
@@ -58,7 +61,10 @@ export default async function posRoutes(app: FastifyInstance) {
         .where(and(eq(paymentTypes.tenantId, a.tenantId), isNull(paymentTypes.deletedAt), eq(paymentTypes.status, 'active')))
         .orderBy(asc(paymentTypes.sortOrder), asc(paymentTypes.name));
       const staff = await staffOfBranch(tx, a, branchId);
-      return { items, paymentTypes: pay, staff, canDiscount: a.permissions.has(POS.discount) };
+      return {
+        items: items.map((i) => ({ ...i, stock: i.kind === 'product' && i.stock !== null ? Number(i.stock) : null })),
+        paymentTypes: pay, staff, canDiscount: a.permissions.has(POS.discount),
+      };
     });
   });
 
@@ -154,6 +160,23 @@ export default async function posRoutes(app: FastifyInstance) {
         .returning();
       await tx.insert(posSaleItems).values(lines.map((l) => ({ ...l, saleId: s.id })));
       await tx.insert(posSalePayments).values(pays.map((p) => ({ ...p, amount: p.amount.toFixed(2), saleId: s.id })));
+
+      // Take sold products out of this branch's stock; a package takes out the products it contains.
+      // Only tracked products (with a stock row) change, and stock may go below zero.
+      const used = new Map<string, number>();
+      const addUse = (id: string, q: number) => used.set(id, (used.get(id) ?? 0) + q);
+      for (const l of lines) if (l.kind === 'product') addUse(l.itemId, Number(l.quantity));
+      const pkgLines = lines.filter((l) => l.kind === 'package');
+      if (pkgLines.length) {
+        const comps = await tx.select({ packageId: packageItems.packageId, itemId: packageItems.itemId, quantity: packageItems.quantity, kind: catalogItems.kind })
+          .from(packageItems).innerJoin(catalogItems, eq(catalogItems.id, packageItems.itemId))
+          .where(and(eq(packageItems.tenantId, a.tenantId), inArray(packageItems.packageId, pkgLines.map((l) => l.itemId))));
+        for (const l of pkgLines) for (const c of comps) if (c.packageId === l.itemId && c.kind === 'product') addUse(c.itemId, Number(c.quantity) * Number(l.quantity));
+      }
+      for (const [itemId, q] of used) {
+        await tx.update(itemStock).set({ quantity: sql`${itemStock.quantity} - ${q}`, updatedAt: new Date() })
+          .where(and(eq(itemStock.tenantId, a.tenantId), eq(itemStock.branchId, branchId), eq(itemStock.itemId, itemId)));
+      }
       await audit(tx, req, { action: 'pos.sale.create', entityType: 'pos_sale', entityId: s.id, summary: `Sale ${invoiceNo(s.number)} for ${due.toFixed(2)} by ${s.paymentTypeName}` });
       return s;
     });

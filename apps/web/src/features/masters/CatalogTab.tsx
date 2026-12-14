@@ -20,6 +20,7 @@ export function CatalogTab({ config }: { config: CatalogConfig }) {
   const { can } = useAuth();
   const me = useTenantMe();
   const currency = me.tenant.currency;
+  const branchName = me.branches.find((b) => b.id === me.activeBranchId)?.name ?? null;
   const qc = useQueryClient();
   const list = useListState();
   const confirm = useConfirm();
@@ -32,7 +33,7 @@ export function CatalogTab({ config }: { config: CatalogConfig }) {
   useEffect(() => setSelected(new Set()), [key]);
 
   const q = useQuery({
-    queryKey: ['catalog', key, list.page, list.debouncedSearch, list.filters],
+    queryKey: ['catalog', key, me.activeBranchId, list.page, list.debouncedSearch, list.filters],
     queryFn: () => api.get<Page<CatalogRow>>(config.endpoint, { page: list.page, pageSize: 20, search: list.debouncedSearch, ...list.filters }),
     placeholderData: keepPreviousData,
   });
@@ -140,6 +141,14 @@ export function CatalogTab({ config }: { config: CatalogConfig }) {
             { key: 'category', header: 'Category', hideOnMobile: true, cell: (r) => r.category ?? <span className="text-slate-400">—</span> },
             { key: 'extra', header: extra.header, hideOnMobile: true, cell: extra.cell },
             { key: 'price', header: 'Price', className: 'text-right whitespace-nowrap', cell: (r) => fmtMoney(r.price, currency) },
+            ...(config.kind === 'product'
+              ? [{
+                  key: 'stock', header: branchName ? `Stock (${branchName})` : 'Stock', className: 'text-right whitespace-nowrap',
+                  cell: (r: CatalogRow) => r.stock === null || r.stock === undefined
+                    ? <span className="text-slate-400">—</span>
+                    : <span className={r.stock <= 0 ? 'font-semibold text-red-700' : r.stock <= 5 ? 'font-semibold text-amber-700' : 'text-slate-800'}>{r.stock}</span>,
+                }]
+              : []),
             { key: 'status', header: 'Status', cell: (r) => <StatusBadge status={r.status} /> },
             {
               key: 'actions', header: '', className: 'text-right', cell: (r) => (
@@ -153,7 +162,7 @@ export function CatalogTab({ config }: { config: CatalogConfig }) {
         />
         {q.data && <Pagination page={list.page} pageSize={q.data.pageSize} total={q.data.total} onPage={list.setPage} />}
       </Card>
-      <CatalogFormModal open={editing !== undefined} item={editing} config={config} categories={cats.data?.items ?? []} onClose={() => setEditing(undefined)} onSaved={reload} />
+      <CatalogFormModal open={editing !== undefined} item={editing} config={config} categories={cats.data?.items ?? []} branchName={branchName} onClose={() => setEditing(undefined)} onSaved={reload} />
       <BulkImportModal
         open={importing}
         onClose={() => setImporting(false)}

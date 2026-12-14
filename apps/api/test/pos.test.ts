@@ -121,3 +121,36 @@ describe('POS sale', () => {
     expect((await globex.get('/api/pos/sales')).json().total).toBe(0);
   });
 });
+
+describe('Stock', () => {
+  it('is set per branch in Products, shown in POS and reduced by sales (packages reduce their products)', async () => {
+    // BP01 tracked with 10 in Downtown; BP02 not tracked
+    const put = await owner.put(`/api/products/${ids.BP01}`, { code: 'BP01', name: 'POS terminal', price: 2450, stock: 10 });
+    expect(put.statusCode).toBe(200);
+    const list = (await owner.get('/api/products', { search: 'BP0' })).json().items;
+    expect(Object.fromEntries(list.map((i: any) => [i.code, i.stock]))).toEqual({ BP01: 10, BP02: null });
+    // Leaving stock empty on edit keeps it
+    await owner.put(`/api/products/${ids.BP01}`, { code: 'BP01', name: 'POS terminal', price: 2450 });
+    expect((await owner.get(`/api/products/${ids.BP01}`)).json().stock).toBe(10);
+
+    const r = await owner.post('/api/pos/sales', {
+      items: [{ itemId: ids.BP01, quantity: 2 }, { itemId: ids.BP02, quantity: 1 }, { itemId: ids.PK01, quantity: 1, staffUserId: seed.acme.users.bmDowntown }],
+      payments: [{ paymentTypeId: pay.CASH, amount: 100000 }],
+    });
+    expect(r.statusCode).toBe(201);
+    const cat = (await owner.get('/api/pos/catalog')).json().items;
+    const stock = Object.fromEntries(cat.map((i: any) => [i.code, i.stock]));
+    expect(stock).toEqual({ BP01: 7, BP02: null, PK01: null, SV01: null }); // 10 - 2 sold - 1 in the package
+
+    // Another branch has its own (untracked) stock
+    await owner.post('/api/auth/switch-branch', { branchId: seed.acme.branches.MALL });
+    expect((await owner.get(`/api/products/${ids.BP01}`)).json().stock).toBe(null);
+    await owner.post('/api/auth/switch-branch', { branchId: seed.acme.branches.DT });
+  });
+
+  it('can be set from the Excel upload', async () => {
+    const r = await owner.post('/api/products/import', { updateExisting: true, rows: [{ code: 'BP02', name: 'Printer', price: 650, stock: 25 }] });
+    expect(r.json().succeeded ?? r.json().ok ?? r.statusCode).toBeTruthy();
+    expect((await owner.get(`/api/products/${ids.BP02}`)).json().stock).toBe(25);
+  });
+});

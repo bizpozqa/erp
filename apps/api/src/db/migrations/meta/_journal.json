@@ -43,6 +43,13 @@
       "when": 1797272067567,
       "tag": "0005_pos_tips_split_payments",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797272562742,
+      "tag": "0006_item_stock",
+      "breakpoints": true
     }
   ]
 }

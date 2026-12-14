@@ -223,6 +223,14 @@ export const catalogItemSchema = z.object({
   validityDays: optionalInt(36_500),
   status: z.enum(['active', 'inactive']).default('active'),
   components: z.array(packageComponentSchema).max(200).default([]),
+  /**
+   * Products only: stock on hand in the user's current branch. Empty = leave as it is
+   * (a product with no stock set is not tracked and shows no stock in POS).
+   */
+  stock: z
+    .preprocess(blankToNull, z.coerce.number({ error: 'Must be a number' }).min(-1_000_000).max(1_000_000_000).nullable())
+    .optional()
+    .transform((v) => (v === undefined || v === null ? null : Math.round(v * 1000) / 1000)),
 });
 export type CatalogItemInput = z.input<typeof catalogItemSchema>;
 

@@ -295,3 +295,20 @@ export const paymentTypes = pgTable('payment_types', {
   uniqueIndex('payment_types_tenant_code_uq').on(t.tenantId, sql`lower(${t.code})`).where(sql`${t.deletedAt} is null`),
   uniqueIndex('payment_types_tenant_name_uq').on(t.tenantId, sql`lower(${t.name})`).where(sql`${t.deletedAt} is null`),
 ]);
+
+/**
+ * Stock on hand per product per branch. Kept simple until the Inventory module arrives:
+ * set in Masters > Products, reduced by POS sales. No row = stock not tracked.
+ */
+export const itemStock = pgTable('item_stock', {
+  tenantId: uuid('tenant_id').notNull(),
+  branchId: uuid('branch_id').notNull(),
+  itemId: uuid('item_id').notNull(),
+  quantity: numeric('quantity', { precision: 14, scale: 3 }).notNull().default('0'),
+  updatedAt: updatedAt(),
+}, (t) => [
+  primaryKey({ columns: [t.branchId, t.itemId] }),
+  index('item_stock_item_idx').on(t.tenantId, t.itemId),
+  foreignKey({ columns: [t.tenantId, t.branchId], foreignColumns: [branches.tenantId, branches.id], name: 'item_stock_branch_fk' }).onDelete('cascade'),
+  foreignKey({ columns: [t.tenantId, t.itemId], foreignColumns: [catalogItems.tenantId, catalogItems.id], name: 'item_stock_item_fk' }).onDelete('cascade'),
+]);

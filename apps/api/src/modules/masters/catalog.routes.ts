@@ -18,7 +18,7 @@ import { badRequest, conflict, notFound } from '../../core/errors';
 import { idParam, parse } from '../../core/validate';
 import { requirePermission, userCtx } from '../../plugins/guards';
 
-const { catalogItems, packageItems, categories } = schema;
+const { catalogItems, packageItems, categories, itemStock } = schema;
 
 const META: Record<CatalogKind, { label: string; perms: Record<'view' | 'create' | 'edit' | 'delete' | 'export', string> }> = {
   product: { label: 'Product', perms: P.products },
@@ -50,12 +50,13 @@ function valuesFor(kind: CatalogKind, b: Body) {
   };
 }
 
-function present(i: Item, extra: { category?: string | null; components?: { code: string; name: string; quantity: string; itemId: string }[] } = {}) {
+function present(i: Item, extra: { category?: string | null; stock?: string | null; components?: { code: string; name: string; quantity: string; itemId: string }[] } = {}) {
   const { deletedAt, tenantId, ...rest } = i;
-  const { components, category } = extra;
+  const { components, category, stock } = extra;
   return {
     ...rest,
     ...(category !== undefined ? { category } : {}),
+    ...(stock !== undefined ? { stock: stock === null ? null : Number(stock) } : {}),
     ...(components ? { components, componentsText: formatComponents(components) } : {}),
   };
 }
@@ -124,12 +125,31 @@ export default async function catalogRoutes(app: FastifyInstance, opts: { kind: 
     if (dup.length) throw conflict(`Another ${lower} already uses the code ${code}.`);
   }
 
+  /** Sets the product's stock in the user's current branch (products only; null = leave as is). */
+  async function setStock(tx: Tx, a: TenantUserContext, itemId: string, stock: number | null) {
+    if (kind !== 'product' || stock === null) return;
+    if (!a.activeBranchId) throw badRequest('Choose a branch at the top of the page to set stock.', { fields: { stock: 'Choose a branch first' } });
+    await tx
+      .insert(itemStock)
+      .values({ tenantId: a.tenantId, branchId: a.activeBranchId, itemId, quantity: String(stock) })
+      .onConflictDoUpdate({ target: [itemStock.branchId, itemStock.itemId], set: { quantity: String(stock), updatedAt: new Date() } });
+  }
+
+  /** Stock of these items in the user's current branch (missing = not tracked). */
+  async function stockOf(tx: Tx, a: TenantUserContext, ids: string[]) {
+    if (kind !== 'product' || !a.activeBranchId || !ids.length) return new Map<string, string>();
+    const rows = await tx.select({ itemId: itemStock.itemId, quantity: itemStock.quantity }).from(itemStock)
+      .where(and(eq(itemStock.tenantId, a.tenantId), eq(itemStock.branchId, a.activeBranchId), inArray(itemStock.itemId, ids)));
+    return new Map(rows.map((r) => [r.itemId, r.quantity]));
+  }
+
   async function create(tx: Tx, req: FastifyRequest, a: TenantUserContext, body: Body) {
     await assertCodeFree(tx, a, body.code);
     await assertCategory(tx, a, body.categoryId);
     const comps = await resolveComponents(tx, a, body.components);
     const [i] = await tx.insert(catalogItems).values({ ...valuesFor(kind, body), tenantId: a.tenantId, kind }).returning();
     if (comps.length) await tx.insert(packageItems).values(comps.map((c) => ({ ...c, tenantId: a.tenantId, packageId: i.id })));
+    await setStock(tx, a, i.id, body.stock);
     await audit(tx, req, { action: `${kind}.create`, entityType: kind, entityId: i.id, summary: `Created ${lower} ${i.code} ${i.name}`, after: present(i) });
     return i;
   }
@@ -144,6 +164,7 @@ export default async function catalogRoutes(app: FastifyInstance, opts: { kind: 
       await tx.delete(packageItems).where(eq(packageItems.packageId, id));
       if (comps.length) await tx.insert(packageItems).values(comps.map((c) => ({ ...c, tenantId: a.tenantId, packageId: id })));
     }
+    await setStock(tx, a, id, body.stock);
     await audit(tx, req, { action: `${kind}.update`, entityType: kind, entityId: id, summary: `Updated ${lower} ${after.code} ${after.name}`, before: present(before), after: present(after) });
     return after;
   }
@@ -186,8 +207,13 @@ export default async function catalogRoutes(app: FastifyInstance, opts: { kind: 
         .offset((q.page - 1) * q.pageSize);
       const [{ total }] = await tx.select({ total: count() }).from(catalogItems).leftJoin(categories, eq(categories.id, catalogItems.categoryId)).where(where);
       const comps = kind === 'package' ? await componentsOf(tx, rows.map((r) => r.item.id)) : null;
+      const stock = await stockOf(tx, a, rows.map((r) => r.item.id));
       return {
-        items: rows.map((r) => present(r.item, { category: r.category, components: comps ? comps.get(r.item.id) ?? [] : undefined })),
+        items: rows.map((r) => present(r.item, {
+          category: r.category,
+          components: comps ? comps.get(r.item.id) ?? [] : undefined,
+          stock: kind === 'product' ? stock.get(r.item.id) ?? null : undefined,
+        })),
         total, page: q.page, pageSize: q.pageSize,
       };
     });
@@ -200,7 +226,8 @@ export default async function catalogRoutes(app: FastifyInstance, opts: { kind: 
       const i = await getItem(tx, a, id);
       const comps = kind === 'package' ? (await componentsOf(tx, [id])).get(id) ?? [] : undefined;
       const [c] = i.categoryId ? await tx.select({ name: categories.name }).from(categories).where(eq(categories.id, i.categoryId)) : [];
-      return present(i, { category: c?.name ?? null, components: comps });
+      const stock = kind === 'product' ? (await stockOf(tx, a, [id])).get(id) ?? null : undefined;
+      return present(i, { category: c?.name ?? null, components: comps, stock });
     });
   });
 

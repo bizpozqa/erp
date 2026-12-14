@@ -13,7 +13,7 @@ import { api, ApiError } from '../../lib/api';
 import { useAuth, useTenantMe } from '../../lib/auth';
 
 type Kind = 'product' | 'service' | 'package';
-interface Item { id: string; kind: Kind; code: string; name: string; price: string; barcode: string | null; category: string | null }
+interface Item { id: string; kind: Kind; code: string; name: string; price: string; barcode: string | null; category: string | null; stock: number | null }
 interface PayType { id: string; name: string; code: string; method: string; requiresReference: boolean }
 interface Staff { id: string; fullName: string }
 interface Catalog { items: Item[]; paymentTypes: PayType[]; staff: Staff[]; canDiscount: boolean }
@@ -64,6 +64,9 @@ export function PosPage() {
       return same ? c.map((l) => (l === same ? { ...l, qty: l.qty + 1 } : l)) : [...c, { key: nextKey++, item, qty: 1, staff }];
     });
   const tap = (item: Item) => (item.kind === 'product' ? add(item, null) : setAskStaff({ item }));
+  // How many of each item are already in the cart, so the tiles show what is left.
+  const inCart = new Map<string, number>();
+  for (const l of cart) inCart.set(l.item.id, (inCart.get(l.item.id) ?? 0) + l.qty);
   const subtotal = cents(cart.reduce((sum, l) => sum + Number(l.item.price) * l.qty, 0));
   const count = cart.reduce((n, l) => n + l.qty, 0);
 
@@ -110,7 +113,10 @@ export function PosPage() {
                 <span className={clsx('self-start rounded-full px-2 py-0.5 text-[11px] font-semibold', KIND[i.kind].cls)}>{KIND[i.kind].label}</span>
                 <span className="text-sm font-semibold leading-snug text-slate-900">{i.name}</span>
                 <span className="text-xs text-slate-500">{i.code}{i.category ? ` · ${i.category}` : ''}</span>
-                <span className="mt-auto text-[15px] font-bold text-brand-700">{fmt(i.price)}</span>
+                <span className="mt-auto flex flex-wrap items-center justify-between gap-1.5">
+                  <span className="whitespace-nowrap text-[15px] font-bold text-brand-700">{fmt(i.price)}</span>
+                  <StockBadge left={i.stock === null ? null : i.stock - (inCart.get(i.id) ?? 0)} />
+                </span>
               </button>
             ))}
           </div>
@@ -179,12 +185,20 @@ export function PosPage() {
             setCheckout(false);
             setCart([]);
             setDone(sale);
+            q.refetch(); // stock has changed
           }}
         />
       )}
       <ReceiptModal sale={done} fmt={fmt} company={me.tenant.name} onClose={() => setDone(null)} />
     </div>
   );
+}
+
+/** Stock left in this branch: green, amber when 5 or fewer, red when none. Hidden when not tracked. */
+function StockBadge({ left }: { left: number | null }) {
+  if (left === null) return null;
+  const [text, cls] = left <= 0 ? ['Out of stock', 'bg-red-50 text-red-700'] : left <= 5 ? [`Only ${left} left`, 'bg-amber-50 text-amber-700'] : [`Stock: ${left}`, 'bg-green-50 text-green-700'];
+  return <span className={clsx('whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-bold', cls)}>{text}</span>;
 }
 
 function IconBtn({ label, onClick, danger, children }: { label: string; onClick: () => void; danger?: boolean; children: React.ReactNode }) {

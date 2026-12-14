@@ -5,10 +5,12 @@ import { api } from '../../lib/api';
 import { useForm } from '../../lib/form';
 import type { CatalogConfig, CatalogRow, FieldKey } from './catalogConfig';
 
-const empty = { code: '', name: '', categoryId: '', unit: '', price: '', cost: '', taxRate: '', barcode: '', durationMinutes: '', validityDays: '', components: '', description: '', status: 'active' };
+const empty = { code: '', name: '', categoryId: '', unit: '', price: '', cost: '', taxRate: '', barcode: '', durationMinutes: '', validityDays: '', components: '', description: '', status: 'active', stock: '' };
 type Values = typeof empty;
 
-export function CatalogFormModal({ open, onClose, onSaved, item, config, categories }: {
+export function CatalogFormModal({ open, onClose, onSaved, item, config, categories, branchName }: {
+  /** The branch selected at the top; product stock is kept per branch. */
+  branchName?: string | null;
   open: boolean; onClose: () => void; onSaved: () => void; item?: CatalogRow | null; config: CatalogConfig;
   /** Categories offered for this kind (from Masters > Categories). */
   categories: { id: string; name: string; status: string }[];
@@ -60,6 +62,12 @@ export function CatalogFormModal({ open, onClose, onSaved, item, config, categor
         return <Field key={k} label="Cost price" error={f.errors.cost}><Input {...f.bind('cost')} type="number" min="0" step="0.01" inputMode="decimal" /></Field>;
       case 'taxRate':
         return <Field key={k} label="Tax %" error={f.errors.taxRate}><Input {...f.bind('taxRate')} type="number" min="0" max="100" step="0.01" placeholder="0" /></Field>;
+      case 'stock':
+        return (
+          <Field key={k} label={`Stock in ${branchName ?? 'this branch'}`} error={f.errors.stock} help="Goes down with each POS sale. Leave empty if you don't track stock for this product.">
+            <Input {...f.bind('stock')} type="number" step="any" inputMode="decimal" placeholder="Not tracked" />
+          </Field>
+        );
       case 'barcode':
         return <Field key={k} label="Barcode" error={f.errors.barcode}><Input {...f.bind('barcode')} /></Field>;
       case 'durationMinutes':
