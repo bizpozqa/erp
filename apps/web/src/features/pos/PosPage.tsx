@@ -6,9 +6,9 @@
 import { POS } from '@biz/shared';
 import { useQuery } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { CheckCircle2, Minus, Plus, Printer, Search, ShoppingCart, X } from 'lucide-react';
+import { CheckCircle2, HandCoins, Minus, Plus, Printer, Search, ShoppingCart, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { Alert, Button, EmptyState, ErrorState, Forbidden, Input, Modal, Spinner, toast } from '../../components/ui';
+import { Alert, Button, EmptyState, ErrorState, Forbidden, Input, Modal, Select, Spinner, toast } from '../../components/ui';
 import { api, ApiError } from '../../lib/api';
 import { useAuth, useTenantMe } from '../../lib/auth';
 
@@ -20,7 +20,8 @@ interface Catalog { items: Item[]; paymentTypes: PayType[]; staff: Staff[]; canD
 interface Line { key: number; item: Item; qty: number; staff: Staff | null }
 interface Sale {
   id: string; invoiceNo: string; branchName: string; cashierName: string; createdAt: string; subtotal: string; discountAmount: string; total: string;
-  paymentTypeName: string; paymentReference: string | null; amountReceived: string | null; changeDue: string | null;
+  paymentTypeName: string; paymentReference: string | null; amountReceived: string | null; changeDue: string | null; tipAmount: string; tipStaffName: string | null;
+  payments: { id: string; paymentTypeName: string; amount: string; reference: string | null }[];
   items: { id: string; name: string; code: string; quantity: string; unitPrice: string; lineTotal: string; staffName: string | null }[];
 }
 
@@ -219,37 +220,70 @@ function StaffModal({ target, staff, onClose, onPick }: { target: { item: Item }
   );
 }
 
+interface PayLine { key: number; typeId: string; amount: string; reference: string }
+
+/** Works out what each payment line pays. A blank amount pays "the rest", so a one-payment bill needs no typing. */
+function effectiveAmounts(lines: PayLine[], due: number) {
+  const typed = lines.reduce((sum, l) => sum + (l.amount === '' ? 0 : Number(l.amount) || 0), 0);
+  let blankUsed = false;
+  return lines.map((l) => {
+    if (l.amount !== '') return Number(l.amount) || 0;
+    if (blankUsed) return 0;
+    blankUsed = true;
+    return Math.max(0, cents(due - typed));
+  });
+}
+
 function CheckoutModal({ cart, subtotal, catalog, fmt, onClose, onDone }: {
   cart: Line[]; subtotal: number; catalog: Catalog; fmt: (n: number | string) => string; onClose: () => void; onDone: (s: Sale) => void;
 }) {
   const [mode, setMode] = useState<'percent' | 'amount'>('percent');
   const [disc, setDisc] = useState('');
-  const [payId, setPayId] = useState(catalog.paymentTypes[0]?.id ?? '');
-  const [reference, setReference] = useState('');
-  const [received, setReceived] = useState('');
+  const [tipOn, setTipOn] = useState(false);
+  const [tip, setTip] = useState('');
+  const [tipPct, setTipPct] = useState(0);
+  const [tipStaff, setTipStaff] = useState('');
+  const firstCash = catalog.paymentTypes.find((p) => p.method === 'cash') ?? catalog.paymentTypes[0];
+  const [lines, setLines] = useState<PayLine[]>(firstCash ? [{ key: nextKey++, typeId: firstCash.id, amount: '', reference: '' }] : []);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
-  const pt = catalog.paymentTypes.find((p) => p.id === payId);
+
   const dv = Number(disc) || 0;
   const discError = mode === 'percent' && dv > 100 ? 'A percentage discount cannot be more than 100%.' : mode === 'amount' && dv > subtotal ? 'The discount cannot be more than the subtotal.' : '';
   const discount = discError ? 0 : cents(mode === 'percent' ? (subtotal * dv) / 100 : dv);
   const total = cents(subtotal - discount);
-  const rec = received === '' ? null : Number(received);
+  const tipAmount = tipOn ? Math.max(0, cents(Number(tip) || 0)) : 0;
+  const due = cents(total + tipAmount);
+  const eff = effectiveAmounts(lines, due);
+  const typeOf = (id: string) => catalog.paymentTypes.find((p) => p.id === id);
+  const paid = cents(eff.reduce((a, v) => a + v, 0));
+  const nonCash = cents(lines.reduce((a, l, i) => a + (typeOf(l.typeId)?.method === 'cash' ? 0 : eff[i]), 0));
+  const remaining = Math.max(0, cents(due - paid));
+  const change = Math.max(0, cents(paid - due));
+  // Staff on this bill first, then everyone else in the branch.
+  const billStaff = [...new Map(cart.filter((l) => l.staff).map((l) => [l.staff!.id, l.staff!])).values()];
+  const otherStaff = catalog.staff.filter((s) => !billStaff.some((b) => b.id === s.id));
+
+  const update = (key: number, patch: Partial<PayLine>) => { setError(''); setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l))); };
+  const pickTipPct = (pc: number) => { setTipPct(pc); setTip(String(cents((total * pc) / 100))); };
 
   const complete = async () => {
     setError('');
     if (discError) return setError('Fix the discount first.');
-    if (!pt) return setError('Choose a payment type.');
-    if (pt.requiresReference && !reference.trim()) return setError(`Enter the ${pt.name} reference number.`);
-    if (pt.method === 'cash' && rec !== null && rec < total) return setError('The amount received is less than the total.');
+    if (!lines.length) return setError('Add at least one payment.');
+    const missingRef = lines.find((l) => typeOf(l.typeId)?.requiresReference && !l.reference.trim());
+    if (missingRef) return setError(`Enter the ${typeOf(missingRef.typeId)!.name} reference number.`);
+    if (remaining > 0) return setError(`${fmt(remaining)} is still to pay.`);
+    if (nonCash > due) return setError('Card and other non-cash payments cannot be more than the bill. Only cash can give change.');
+    const payments = lines.map((l, i) => ({ paymentTypeId: l.typeId, amount: eff[i], reference: l.reference.trim() || null })).filter((p) => p.amount > 0);
+    if (!payments.length) return setError('Add at least one payment.');
     setSaving(true);
     try {
       const sale = await api.post<Sale>('/api/pos/sales', {
         items: cart.map((l) => ({ itemId: l.item.id, quantity: l.qty, staffUserId: l.staff?.id ?? null })),
         discount: dv > 0 ? { type: mode, value: dv } : null,
-        paymentTypeId: pt.id,
-        reference: reference.trim() || null,
-        amountReceived: pt.method === 'cash' ? rec : null,
+        tip: tipAmount > 0 ? { amount: tipAmount, staffUserId: tipStaff || null } : null,
+        payments,
       });
       toast.success(`Sale ${sale.invoiceNo} saved`);
       onDone(sale);
@@ -262,7 +296,7 @@ function CheckoutModal({ cart, subtotal, catalog, fmt, onClose, onDone }: {
 
   return (
     <Modal open onClose={onClose} title="Checkout"
-      footer={<><Button variant="secondary" onClick={onClose}>Back</Button><Button onClick={complete} loading={saving} className="bg-green-600 hover:bg-green-700">Complete sale · {fmt(total)}</Button></>}>
+      footer={<><Button variant="secondary" onClick={onClose}>Back</Button><Button onClick={complete} loading={saving} className="bg-green-600 hover:bg-green-700">Complete sale · {fmt(due)}</Button></>}>
       <div className="space-y-5 text-sm">
         {catalog.canDiscount && (
           <div>
@@ -281,35 +315,83 @@ function CheckoutModal({ cart, subtotal, catalog, fmt, onClose, onDone }: {
             {discError && <p className="mt-1 text-xs text-red-700">{discError}</p>}
           </div>
         )}
+
+        {!tipOn ? (
+          <button type="button" onClick={() => setTipOn(true)}
+            className="inline-flex h-10 items-center gap-2 rounded-lg border border-dashed border-amber-400 bg-amber-50 px-3.5 font-semibold text-amber-700 hover:bg-amber-100">
+            <HandCoins className="h-[18px] w-[18px]" /> Add tip
+          </button>
+        ) : (
+          <div className="space-y-2.5 rounded-xl border border-amber-200 bg-amber-50 p-3">
+            <div className="flex items-center justify-between">
+              <span className="inline-flex items-center gap-2 font-semibold text-amber-700"><HandCoins className="h-[18px] w-[18px]" /> Tip</span>
+              <button type="button" onClick={() => { setTipOn(false); setTip(''); setTipPct(0); setTipStaff(''); }} className="text-sm font-medium text-red-700 hover:underline">Remove tip</button>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {[5, 10, 15].map((pc) => (
+                <button key={pc} type="button" onClick={() => pickTipPct(pc)} aria-pressed={tipPct === pc}
+                  className={clsx('h-9 rounded-full border px-3.5 text-sm font-semibold', tipPct === pc ? 'border-amber-500 bg-amber-500 text-white' : 'border-amber-300 bg-white text-amber-800')}>
+                  {pc}%
+                </button>
+              ))}
+            </div>
+            <div className="flex gap-2">
+              <label className="flex-1 text-xs font-medium text-slate-700">Tip amount
+                <Input type="number" min="0" step="0.01" inputMode="decimal" value={tip} onChange={(e) => { setTip(e.target.value); setTipPct(0); }} placeholder="0.00" className="mt-1" />
+              </label>
+              <label className="flex-1 text-xs font-medium text-slate-700">Tip goes to
+                <Select value={tipStaff} onChange={(e) => setTipStaff(e.target.value)} className="mt-1">
+                  <option value="">Shared (all staff)</option>
+                  {billStaff.map((s) => <option key={s.id} value={s.id}>{s.fullName}</option>)}
+                  {otherStaff.length > 0 && billStaff.length > 0 && <option disabled>──────────</option>}
+                  {otherStaff.map((s) => <option key={s.id} value={s.id}>{s.fullName}</option>)}
+                </Select>
+              </label>
+            </div>
+          </div>
+        )}
+
         <div>
-          <p className="mb-2 font-semibold text-slate-800">Payment type</p>
+          <p className="font-semibold text-slate-800">Payment</p>
+          <p className="mb-2 text-xs text-slate-500">Tap a payment type to add it. Use more than one to split the bill; an empty amount pays the rest.</p>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
             {catalog.paymentTypes.map((p) => (
-              <button key={p.id} type="button" onClick={() => { setPayId(p.id); setError(''); }} aria-pressed={p.id === payId}
-                className={clsx('min-h-[60px] rounded-lg border text-[15px] font-bold', p.id === payId ? 'border-2 border-brand-600 bg-brand-50 text-brand-700' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50')}>
-                {p.name}
+              <button key={p.id} type="button" onClick={() => { setError(''); setLines((ls) => [...ls, { key: nextKey++, typeId: p.id, amount: '', reference: '' }]); }}
+                className="min-h-[52px] rounded-lg border border-slate-300 bg-white text-[15px] font-bold text-slate-700 hover:border-brand-600 hover:bg-brand-50">
+                + {p.name}
               </button>
             ))}
           </div>
           {!catalog.paymentTypes.length && <Alert tone="warning">No payment types yet. Add them in Masters › Payment Types.</Alert>}
+          <div className="mt-2.5 space-y-2">
+            {lines.map((l, i) => {
+              const pt = typeOf(l.typeId);
+              return (
+                <div key={l.key} className="space-y-2 rounded-lg border border-slate-200 p-2.5">
+                  <div className="flex items-center gap-2">
+                    <span className="w-20 shrink-0 font-bold text-slate-800">{pt?.name}</span>
+                    <Input type="number" min="0" step="0.01" inputMode="decimal" aria-label={`${pt?.name} amount`} value={l.amount}
+                      onChange={(e) => update(l.key, { amount: e.target.value })} placeholder={`${eff[i].toFixed(2)} (the rest)`} className="h-11" />
+                    <IconBtn label={`Remove ${pt?.name} payment`} danger onClick={() => setLines((ls) => ls.filter((x) => x.key !== l.key))}><X className="h-3.5 w-3.5" /></IconBtn>
+                  </div>
+                  {pt?.requiresReference && (
+                    <Input value={l.reference} onChange={(e) => update(l.key, { reference: e.target.value })} placeholder={`${pt.name} reference number (required)`} aria-label={`${pt.name} reference number`} />
+                  )}
+                </div>
+              );
+            })}
+          </div>
         </div>
-        {pt?.method === 'cash' && (
-          <label className="block font-medium text-slate-700">
-            Amount received
-            <Input type="number" min="0" step="0.01" inputMode="decimal" value={received} onChange={(e) => setReceived(e.target.value)} placeholder={total.toFixed(2)} className="mt-1 h-11" />
-            {rec !== null && rec >= total && <span className="mt-1 block font-semibold text-green-700">Change to give: {fmt(cents(rec - total))}</span>}
-          </label>
-        )}
-        {pt?.requiresReference && (
-          <label className="block font-medium text-slate-700">
-            {pt.name} reference number
-            <Input value={reference} onChange={(e) => setReference(e.target.value)} placeholder="Required" className="mt-1 h-11" />
-          </label>
-        )}
+
         <div className="space-y-1 rounded-lg bg-slate-50 p-3">
           <div className="flex justify-between text-slate-600"><span>Subtotal</span><span>{fmt(subtotal)}</span></div>
           <div className="flex justify-between text-slate-600"><span>Discount{discount > 0 && mode === 'percent' ? ` (${dv}%)` : ''}</span><span>− {fmt(discount)}</span></div>
-          <div className="flex justify-between text-lg font-bold text-slate-900"><span>To pay</span><span>{fmt(total)}</span></div>
+          {tipAmount > 0 && <div className="flex justify-between text-amber-700"><span>Tip{tipStaff ? ` (${catalog.staff.find((s) => s.id === tipStaff)?.fullName})` : ''}</span><span>+ {fmt(tipAmount)}</span></div>}
+          <div className="flex justify-between text-lg font-bold text-slate-900"><span>To pay</span><span>{fmt(due)}</span></div>
+          <div className="flex justify-between text-slate-600"><span>Paid</span><span>{fmt(paid)}</span></div>
+          {remaining > 0
+            ? <div className="flex justify-between font-bold text-red-700"><span>Still to pay</span><span>{fmt(remaining)}</span></div>
+            : <div className="flex justify-between font-bold text-green-700"><span>Change to give</span><span>{fmt(change)}</span></div>}
         </div>
         {error && <Alert tone="error">{error}</Alert>}
       </div>
@@ -319,18 +401,21 @@ function CheckoutModal({ cart, subtotal, catalog, fmt, onClose, onDone }: {
 
 function ReceiptModal({ sale, fmt, company, onClose }: { sale: Sale | null; fmt: (n: number | string) => string; company: string; onClose: () => void }) {
   if (!sale) return null;
+  const tip = Number(sale.tipAmount);
   const print = () => {
     const w = window.open('', '_blank', 'width=380,height=600');
     if (!w) return toast.error('Allow pop-ups to print the receipt.');
     const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
-    const rows = sale.items.map((i) => `<tr><td>${esc(i.name)}${i.staffName ? `<br><small>Staff: ${esc(i.staffName)}</small>` : ''}</td><td>${Number(i.quantity)}</td><td style="text-align:right">${esc(fmt(i.lineTotal))}</td></tr>`).join('');
+    const row = (a: string, b: string, bold = false) => `<tr><td>${bold ? `<b>${a}</b>` : a}</td><td></td><td class="r">${bold ? `<b>${b}</b>` : b}</td></tr>`;
+    const rows = sale.items.map((i) => `<tr><td>${esc(i.name)}${i.staffName ? `<br><small>Staff: ${esc(i.staffName)}</small>` : ''}</td><td>${Number(i.quantity)}</td><td class="r">${esc(fmt(i.lineTotal))}</td></tr>`).join('');
+    const pays = sale.payments.map((p) => row(`Paid by ${esc(p.paymentTypeName)}${p.reference ? ` (${esc(p.reference)})` : ''}`, esc(fmt(p.amount)))).join('');
     w.document.write(`<!doctype html><title>${esc(sale.invoiceNo)}</title><style>body{font:13px system-ui;margin:16px}table{width:100%;border-collapse:collapse}td{padding:4px 0;vertical-align:top}h1{font-size:16px;margin:0}.r{text-align:right}.t td{border-top:1px solid #000}</style>
       <h1>${esc(company)}</h1><div>${esc(sale.branchName)}</div><div>${esc(sale.invoiceNo)} · ${esc(new Date(sale.createdAt).toLocaleString())}</div><div>Cashier: ${esc(sale.cashierName)}</div><hr>
       <table>${rows}<tr class="t"><td>Subtotal</td><td></td><td class="r">${esc(fmt(sale.subtotal))}</td></tr>
-      ${Number(sale.discountAmount) ? `<tr><td>Discount</td><td></td><td class="r">− ${esc(fmt(sale.discountAmount))}</td></tr>` : ''}
-      <tr><td><b>Total</b></td><td></td><td class="r"><b>${esc(fmt(sale.total))}</b></td></tr>
-      <tr><td>Paid by ${esc(sale.paymentTypeName)}${sale.paymentReference ? ` (${esc(sale.paymentReference)})` : ''}</td><td></td><td class="r">${sale.amountReceived ? esc(fmt(sale.amountReceived)) : ''}</td></tr>
-      ${sale.changeDue && Number(sale.changeDue) ? `<tr><td>Change</td><td></td><td class="r">${esc(fmt(sale.changeDue))}</td></tr>` : ''}</table><p style="text-align:center">Thank you!</p>`);
+      ${Number(sale.discountAmount) ? row('Discount', `− ${esc(fmt(sale.discountAmount))}`) : ''}
+      ${tip ? row(`Tip${sale.tipStaffName ? ` (${esc(sale.tipStaffName)})` : ''}`, esc(fmt(tip))) : ''}
+      ${row('Total', esc(fmt(sale.total)), true)}${pays}
+      ${Number(sale.changeDue) ? row('Change', esc(fmt(sale.changeDue ?? 0))) : ''}</table><p style="text-align:center">Thank you!</p>`);
     w.document.close();
     w.focus();
     w.print();
@@ -341,8 +426,11 @@ function ReceiptModal({ sale, fmt, company, onClose }: { sale: Sale | null; fmt:
       <div className="text-center">
         <CheckCircle2 className="mx-auto h-12 w-12 text-green-600" />
         <p className="mt-2 text-lg font-bold">{sale.invoiceNo} · {fmt(sale.total)}</p>
-        <p className="text-sm text-slate-600">Paid by {sale.paymentTypeName}{sale.paymentReference ? ` (${sale.paymentReference})` : ''}</p>
-        {sale.changeDue && Number(sale.changeDue) > 0 && <p className="mt-1 font-semibold text-green-700">Change to give: {fmt(sale.changeDue)}</p>}
+        <p className="text-sm text-slate-600">
+          Paid: {sale.payments.map((p) => `${p.paymentTypeName} ${fmt(p.amount)}${p.reference ? ` (${p.reference})` : ''}`).join(' + ')}
+        </p>
+        {Number(sale.changeDue) > 0 && <p className="mt-1 font-semibold text-green-700">Change to give: {fmt(sale.changeDue ?? 0)}</p>}
+        {tip > 0 && <p className="mt-1 text-sm text-amber-700">Tip {fmt(tip)} {sale.tipStaffName ? `for ${sale.tipStaffName}` : '(shared)'}</p>}
         {sale.items.some((i) => i.staffName) && (
           <ul className="mt-3 space-y-0.5 text-sm text-slate-600">
             {sale.items.filter((i) => i.staffName).map((i) => <li key={i.id}>{i.name}: {i.staffName}</li>)}
@@ -352,4 +440,3 @@ function ReceiptModal({ sale, fmt, company, onClose }: { sale: Sale | null; fmt:
     </Modal>
   );
 }
-

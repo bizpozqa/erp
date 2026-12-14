@@ -36,6 +36,13 @@
       "when": 1797271344437,
       "tag": "0004_pos_sales",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797272067567,
+      "tag": "0005_pos_tips_split_payments",
+      "breakpoints": true
     }
   ]
 }

@@ -46,8 +46,7 @@ describe('POS sale', () => {
         { itemId: ids.SV01, quantity: 1, staffUserId: seed.acme.users.bmDowntown },
       ],
       discount: { type: 'percent', value: 10 },
-      paymentTypeId: pay.CASH,
-      amountReceived: 1500,
+      payments: [{ paymentTypeId: pay.CASH, amount: 1500 }],
     });
     expect(r.statusCode).toBe(201);
     const s = r.json();
@@ -56,29 +55,62 @@ describe('POS sale', () => {
     expect(s.discountAmount).toBe('155.00');
     expect(s.total).toBe('1395.00');
     expect(s.changeDue).toBe('105.00');
+    expect(s.payments).toMatchObject([{ paymentTypeName: 'Cash', amount: '1500.00' }]);
     expect(s.items[1].staffName).toBe('Dana Downtown');
-    expect((await owner.post('/api/pos/sales', { items: [{ itemId: ids.PK01, quantity: 1 }], paymentTypeId: pay.CASH })).statusCode).toBe(400);
-    const r2 = await owner.post('/api/pos/sales', { items: [{ itemId: ids.PK01, quantity: 1, staffUserId: seed.acme.users.bmDowntown }], discount: { type: 'amount', value: 100 }, paymentTypeId: pay.FAWRAN, reference: 'FW123' });
+    expect((await owner.post('/api/pos/sales', { items: [{ itemId: ids.PK01, quantity: 1 }], payments: [{ paymentTypeId: pay.CASH, amount: 3000 }] })).statusCode).toBe(400);
+    const r2 = await owner.post('/api/pos/sales', { items: [{ itemId: ids.PK01, quantity: 1, staffUserId: seed.acme.users.bmDowntown }], discount: { type: 'amount', value: 100 }, payments: [{ paymentTypeId: pay.FAWRAN, amount: 2900, reference: 'FW123' }] });
     expect(r2.json().invoiceNo).toBe('INV-000002');
     expect(r2.json().total).toBe('2900.00');
   });
 
   it('refuses bad sales', async () => {
-    const base = { paymentTypeId: pay.CASH };
+    const base = { payments: [{ paymentTypeId: pay.CASH, amount: 99999 }] };
     expect((await owner.post('/api/pos/sales', { ...base, items: [{ itemId: ids.SV01, quantity: 1 }] })).json().error.message).toContain('Choose the staff');
     expect((await owner.post('/api/pos/sales', { ...base, items: [{ itemId: ids.SV01, quantity: 1, staffUserId: seed.acme.users.cashierMall }] })).statusCode).toBe(400);
     expect((await owner.post('/api/pos/sales', { ...base, items: [{ itemId: ids.BP01, quantity: 1 }], discount: { type: 'percent', value: 120 } })).statusCode).toBe(400);
     expect((await owner.post('/api/pos/sales', { ...base, items: [{ itemId: ids.BP01, quantity: 1 }], discount: { type: 'amount', value: 5000 } })).statusCode).toBe(400);
-    expect((await owner.post('/api/pos/sales', { paymentTypeId: pay.FAWRAN, items: [{ itemId: ids.BP01, quantity: 1 }] })).json().error.message).toContain('reference');
-    expect((await owner.post('/api/pos/sales', { ...base, items: [{ itemId: ids.BP01, quantity: 1 }], amountReceived: 10 })).statusCode).toBe(400);
+    expect((await owner.post('/api/pos/sales', { payments: [{ paymentTypeId: pay.FAWRAN, amount: 99999 }], items: [{ itemId: ids.BP01, quantity: 1 }] })).json().error.message).toContain('reference');
+    expect((await owner.post('/api/pos/sales', { payments: [{ paymentTypeId: pay.CASH, amount: 10 }], items: [{ itemId: ids.BP01, quantity: 1 }] })).statusCode).toBe(400);
+  });
+
+  it('splits a bill across payment types and adds a tip', async () => {
+    // BP02 650 + tip 50 = 700: 400 card + 350 cash, 50 change
+    const r = await owner.post('/api/pos/sales', {
+      items: [{ itemId: ids.BP02, quantity: 1 }],
+      tip: { amount: 50, staffUserId: seed.acme.users.bmDowntown },
+      payments: [{ paymentTypeId: pay.CARD, amount: 400 }, { paymentTypeId: pay.CASH, amount: 350 }],
+    });
+    expect(r.statusCode).toBe(201);
+    const s = r.json();
+    expect(s.subtotal).toBe('650.00');
+    expect(s.tipAmount).toBe('50.00');
+    expect(s.tipStaffName).toBe('Dana Downtown');
+    expect(s.total).toBe('700.00');
+    expect(s.amountReceived).toBe('750.00');
+    expect(s.changeDue).toBe('50.00');
+    expect(s.paymentTypeName).toBe('Card + Cash');
+    expect(s.payments.map((p: any) => [p.paymentTypeName, p.amount])).toEqual([['Card', '400.00'], ['Cash', '350.00']]);
+
+    const items = [{ itemId: ids.BP02, quantity: 1 }];
+    // not enough
+    expect((await owner.post('/api/pos/sales', { items, payments: [{ paymentTypeId: pay.CARD, amount: 300 }, { paymentTypeId: pay.CASH, amount: 300 }] })).json().error.message).toContain('still to pay');
+    // card cannot give change
+    expect((await owner.post('/api/pos/sales', { items, payments: [{ paymentTypeId: pay.CARD, amount: 700 }] })).json().error.message).toContain('Only cash');
+    // each Fawran payment needs its reference
+    expect((await owner.post('/api/pos/sales', { items, payments: [{ paymentTypeId: pay.CASH, amount: 300 }, { paymentTypeId: pay.FAWRAN, amount: 350 }] })).json().error.message).toContain('reference');
+    // tip staff must work in the branch
+    expect((await owner.post('/api/pos/sales', { items, tip: { amount: 5, staffUserId: seed.acme.users.cashierMall }, payments: [{ paymentTypeId: pay.CASH, amount: 655 }] })).statusCode).toBe(400);
+    // shared tip
+    const shared = (await owner.post('/api/pos/sales', { items, tip: { amount: 10 }, payments: [{ paymentTypeId: pay.CASH, amount: 660 }] })).json();
+    expect([shared.tipAmount, shared.tipStaffName, shared.changeDue]).toEqual(['10.00', null, '0.00']);
   });
 
   it('a cashier can sell but not give discounts or see other people’s sales', async () => {
     const cashier = api(app, await login(app, 'ACME', 'acme.cashier'));
-    const ok = await cashier.post('/api/pos/sales', { items: [{ itemId: ids.BP02, quantity: 1 }], paymentTypeId: pay.CARD });
+    const ok = await cashier.post('/api/pos/sales', { items: [{ itemId: ids.BP02, quantity: 1 }], payments: [{ paymentTypeId: pay.CARD, amount: 650 }] });
     expect(ok.statusCode).toBe(201);
     expect((await cashier.get(`/api/pos/sales/${ok.json().id}`)).statusCode).toBe(200);
-    expect((await cashier.post('/api/pos/sales', { items: [{ itemId: ids.BP02, quantity: 1 }], paymentTypeId: pay.CARD, discount: { type: 'amount', value: 5 } })).statusCode).toBe(403);
+    expect((await cashier.post('/api/pos/sales', { items: [{ itemId: ids.BP02, quantity: 1 }], payments: [{ paymentTypeId: pay.CARD, amount: 645 }], discount: { type: 'amount', value: 5 } })).statusCode).toBe(403);
     expect((await cashier.get('/api/pos/sales')).statusCode).toBe(403);
   });
 

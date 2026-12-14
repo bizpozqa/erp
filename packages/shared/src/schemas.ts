@@ -304,9 +304,20 @@ export const posSaleSchema = z.object({
     .object({ type: z.enum(['percent', 'amount']), value: z.coerce.number().min(0).max(100_000_000) })
     .optional()
     .nullable(),
-  paymentTypeId: z.string().uuid('Choose a payment type'),
-  reference: optionalText(100),
-  amountReceived: z.preprocess(blankToNull, z.coerce.number().min(0).max(100_000_000).nullable()).optional().transform((v) => v ?? null),
+  /** Optional tip on top of the bill; staffUserId null = shared by all staff. */
+  tip: z
+    .object({ amount: z.coerce.number().min(0).max(100_000_000), staffUserId: z.string().uuid().optional().nullable() })
+    .optional()
+    .nullable(),
+  /** One or more payments, e.g. 60 cash + 40 card. Only cash may go over the bill (change). */
+  payments: z
+    .array(z.object({
+      paymentTypeId: z.string().uuid('Choose a payment type'),
+      amount: z.coerce.number().positive('Must be more than 0').max(100_000_000),
+      reference: optionalText(100),
+    }))
+    .min(1, 'Add at least one payment.')
+    .max(10),
   notes: optionalText(500),
 });
 export type PosSaleInput = z.input<typeof posSaleSchema>;

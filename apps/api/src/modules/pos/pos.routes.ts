@@ -14,7 +14,7 @@ import { badRequest, forbidden, notFound } from '../../core/errors';
 import { idParam, parse } from '../../core/validate';
 import { requirePermission, userCtx } from '../../plugins/guards';
 
-const { catalogItems, categories, paymentTypes, users, posSales, posSaleItems, branches } = schema;
+const { catalogItems, categories, paymentTypes, users, posSales, posSaleItems, posSalePayments, branches } = schema;
 
 const cents = (n: number) => Math.round(n * 100) / 100;
 export const invoiceNo = (n: number) => `INV-${String(n).padStart(6, '0')}`;
@@ -106,17 +106,34 @@ export default async function posRoutes(app: FastifyInstance) {
       }
       const total = cents(subtotal - discountAmount);
 
-      const [pt] = await tx
+      // Tip goes on top of the bill, for one staff member of the branch or shared.
+      const tipAmount = body.tip ? cents(body.tip.amount) : 0;
+      let tipStaff: { id: string; fullName: string } | null = null;
+      if (tipAmount > 0 && body.tip?.staffUserId) {
+        tipStaff = (await staffOfBranch(tx, a, branchId)).find((s) => s.id === body.tip!.staffUserId) ?? null;
+        if (!tipStaff) throw badRequest('The staff member chosen for the tip does not work in this branch.');
+      }
+      const due = cents(total + tipAmount);
+
+      // Payments: the bill can be split across payment types (e.g. 60 cash + 40 card).
+      const typeIds = [...new Set(body.payments.map((p) => p.paymentTypeId))];
+      const types = await tx
         .select()
         .from(paymentTypes)
-        .where(and(eq(paymentTypes.tenantId, a.tenantId), eq(paymentTypes.id, body.paymentTypeId), isNull(paymentTypes.deletedAt), eq(paymentTypes.status, 'active')));
-      if (!pt) throw badRequest('Choose a payment type.', { fields: { paymentTypeId: 'Unknown payment type' } });
-      if (pt.requiresReference && !body.reference) throw badRequest(`Enter the ${pt.name} reference number.`, { fields: { reference: 'Required' } });
-      let change: number | null = null;
-      if (body.amountReceived !== null) {
-        if (body.amountReceived < total) throw badRequest('The amount received is less than the total.', { fields: { amountReceived: 'Too little' } });
-        change = cents(body.amountReceived - total);
-      }
+        .where(and(eq(paymentTypes.tenantId, a.tenantId), inArray(paymentTypes.id, typeIds), isNull(paymentTypes.deletedAt), eq(paymentTypes.status, 'active')));
+      const typeById = new Map(types.map((t) => [t.id, t]));
+      const pays = body.payments.map((p, position) => {
+        const pt = typeById.get(p.paymentTypeId);
+        if (!pt) throw badRequest('Choose a payment type.', { fields: { payments: 'Unknown payment type' } });
+        if (pt.requiresReference && !p.reference) throw badRequest(`Enter the ${pt.name} reference number.`, { fields: { reference: 'Required' } });
+        return { tenantId: a.tenantId, paymentTypeId: pt.id, paymentTypeName: pt.name, method: pt.method, amount: cents(p.amount), reference: p.reference ?? null, position };
+      });
+      const paid = cents(pays.reduce((sum, p) => sum + p.amount, 0));
+      const nonCash = cents(pays.filter((p) => p.method !== 'cash').reduce((sum, p) => sum + p.amount, 0));
+      if (paid < due) throw badRequest(`${(due - paid).toFixed(2)} is still to pay.`, { fields: { payments: 'Too little' } });
+      if (nonCash > due) throw badRequest('Card and other non-cash payments cannot be more than the bill. Only cash can give change.', { fields: { payments: 'Too much' } });
+      const change = cents(paid - due);
+      const first = pays[0];
 
       // One running invoice number per company; the lock keeps two tills from taking the same one.
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'pos_sales:' + a.tenantId}))`);
@@ -127,13 +144,17 @@ export default async function posRoutes(app: FastifyInstance) {
         .values({
           tenantId: a.tenantId, branchId, number: Number(next), cashierUserId: a.userId, cashierName: a.user.fullName,
           subtotal: subtotal.toFixed(2), discountType: d?.type ?? null, discountValue: d ? d.value.toFixed(2) : null, discountAmount: discountAmount.toFixed(2),
-          total: total.toFixed(2), paymentTypeId: pt.id, paymentTypeName: pt.name, paymentReference: body.reference ?? null,
-          amountReceived: body.amountReceived === null ? null : body.amountReceived.toFixed(2), changeDue: change === null ? null : change.toFixed(2),
+          total: due.toFixed(2), tipAmount: tipAmount.toFixed(2), tipStaffUserId: tipStaff?.id ?? null, tipStaffName: tipStaff?.fullName ?? null,
+          // The first payment and a joined name ("Cash + Card") keep simple lists readable.
+          paymentTypeId: first.paymentTypeId, paymentTypeName: [...new Set(pays.map((p) => p.paymentTypeName))].join(' + '),
+          paymentReference: pays.length === 1 ? first.reference : null,
+          amountReceived: paid.toFixed(2), changeDue: change.toFixed(2),
           notes: body.notes ?? null,
         })
         .returning();
       await tx.insert(posSaleItems).values(lines.map((l) => ({ ...l, saleId: s.id })));
-      await audit(tx, req, { action: 'pos.sale.create', entityType: 'pos_sale', entityId: s.id, summary: `Sale ${invoiceNo(s.number)} for ${total.toFixed(2)} by ${pt.name}` });
+      await tx.insert(posSalePayments).values(pays.map((p) => ({ ...p, amount: p.amount.toFixed(2), saleId: s.id })));
+      await audit(tx, req, { action: 'pos.sale.create', entityType: 'pos_sale', entityId: s.id, summary: `Sale ${invoiceNo(s.number)} for ${due.toFixed(2)} by ${s.paymentTypeName}` });
       return s;
     });
     reply.status(201);
@@ -173,7 +194,8 @@ async function getSale(a: TenantUserContext, id: string) {
       .where(and(eq(posSales.tenantId, a.tenantId), eq(posSales.id, id)));
     if (!s || (branchIds && !branchIds.includes(s.sale.branchId))) throw notFound('Sale');
     const items = await tx.select().from(posSaleItems).where(eq(posSaleItems.saleId, id)).orderBy(asc(posSaleItems.position));
-    return { ...s.sale, invoiceNo: invoiceNo(s.sale.number), branchName: s.branchName, items };
+    const payments = await tx.select().from(posSalePayments).where(eq(posSalePayments.saleId, id)).orderBy(asc(posSalePayments.position));
+    return { ...s.sale, invoiceNo: invoiceNo(s.sale.number), branchName: s.branchName, items, payments };
   });
 }
 
