@@ -3,6 +3,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
 import { App } from './App';
+import { InstallPrompt, registerServiceWorker } from './components/InstallPrompt';
 import { Toaster } from './components/ui';
 import { ApiError } from './lib/api';
 import { AuthProvider } from './lib/auth';
@@ -25,6 +26,8 @@ queryClient.getQueryCache().subscribe((event) => {
   }
 });
 
+registerServiceWorker();
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
@@ -32,6 +35,7 @@ createRoot(document.getElementById('root')!).render(
         <AuthProvider>
           <App />
           <Toaster />
+          <InstallPrompt />
         </AuthProvider>
       </BrowserRouter>
     </QueryClientProvider>
