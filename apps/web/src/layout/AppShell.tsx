@@ -1,7 +1,8 @@
 /** Main layout for company users: sidebar, header (logo, company, branch selector, notifications, profile), breadcrumbs, content. */
 import { KeyRound, LifeBuoy, LogOut, Menu, UserRound } from 'lucide-react';
 import { useState } from 'react';
-import { Outlet, useNavigate } from 'react-router-dom';
+import { Outlet, useLocation, useNavigate } from 'react-router-dom';
+import clsx from 'clsx';
 import { Alert, Avatar, Dropdown } from '../components/ui';
 import { useAuth, useTenantMe } from '../lib/auth';
 import { titleCase } from '../lib/format';
@@ -28,15 +29,17 @@ export function AppShell() {
   const { logout } = useAuth();
   const nav = useNavigate();
   const [open, setOpen] = useState(false);
+  // Full-screen work pages (the POS till) hide the menu; the menu button brings it back.
+  const focus = useLocation().pathname.startsWith('/apps/pos');
   return (
     <div className="min-h-screen">
-      <Sidebar items={me.navigation} open={open} onClose={() => setOpen(false)} header={<CompanyMark name={me.tenant.name} logoUrl={me.tenant.logoUrl} />} />
-      <div className="lg:pl-64">
-        <header className="sticky top-0 z-20 flex h-16 items-center gap-2 border-b border-slate-200 bg-white/95 px-4 backdrop-blur sm:gap-3 sm:px-6">
-          <button className="-ml-1 rounded-lg p-2 text-slate-500 hover:bg-slate-100 lg:hidden" onClick={() => setOpen(true)} aria-label="Open menu">
+      <Sidebar items={me.navigation} open={open} overlay={focus} onClose={() => setOpen(false)} header={<CompanyMark name={me.tenant.name} logoUrl={me.tenant.logoUrl} />} />
+      <div className={focus ? undefined : 'lg:pl-64'}>
+        <header className={clsx('sticky top-0 z-20 flex items-center gap-2 border-b border-slate-200 bg-white/95 px-4 backdrop-blur sm:gap-3 sm:px-6', focus ? 'h-14' : 'h-16')}>
+          <button className={clsx('-ml-1 rounded-lg p-2 text-slate-500 hover:bg-slate-100', !focus && 'lg:hidden')} onClick={() => setOpen(true)} aria-label="Open menu">
             <Menu className="h-5 w-5" />
           </button>
-          <span className="hidden truncate text-sm font-medium text-slate-500 md:inline lg:hidden">{me.tenant.name}</span>
+          {focus ? <span className="hidden truncate text-sm font-semibold text-slate-800 sm:inline">POS Billing</span> : <span className="hidden truncate text-sm font-medium text-slate-500 md:inline lg:hidden">{me.tenant.name}</span>}
           <BranchSelector />
           <div className="ml-auto flex items-center gap-1 sm:gap-2">
             <NotificationsBell />
@@ -59,13 +62,13 @@ export function AppShell() {
             />
           </div>
         </header>
-        <main className="mx-auto max-w-7xl px-4 py-5 sm:px-6 sm:py-6">
+        <main className={focus ? 'px-3 py-3 sm:px-4' : 'mx-auto max-w-7xl px-4 py-5 sm:px-6 sm:py-6'}>
           {me.restricted && (
             <div className="mb-4">
               <Alert tone="warning">Your subscription is {titleCase(me.subscriptionStatus).toLowerCase()}. Most features are paused until it is renewed. Contact the platform team to renew.</Alert>
             </div>
           )}
-          <Breadcrumbs nav={me.navigation} home="/" />
+          {!focus && <Breadcrumbs nav={me.navigation} home="/" />}
           <Outlet />
         </main>
       </div>
