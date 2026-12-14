@@ -88,6 +88,10 @@ async function prepare(ownerUrl: string) {
       await seed();
       console.log('[bootstrap] demo data loaded');
     }
+    // Demo services, products and packages for the demo company (adds only what is missing).
+    const { ensureDemoCatalog } = await import('./seed/catalog');
+    const { added } = await ensureDemoCatalog();
+    if (added) console.log(`[bootstrap] added ${added} demo catalog items`);
   }
 }
 
