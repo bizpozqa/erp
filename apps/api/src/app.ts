@@ -32,6 +32,7 @@ import catalogRoutes from './modules/masters/catalog.routes';
 import categoryRoutes from './modules/masters/categories.routes';
 import paymentTypeRoutes from './modules/masters/payment-types.routes';
 import posRoutes from './modules/pos/pos.routes';
+import reportRoutes from './modules/pos/reports.routes';
 import userRoutes from './modules/users/users.routes';
 import authPlugin from './plugins/auth';
 import csrfPlugin from './plugins/csrf';
@@ -102,6 +103,7 @@ export async function buildApp(opts: BuildOptions = {}) {
   await app.register(categoryRoutes, { prefix: '/api/categories' });
   await app.register(paymentTypeRoutes, { prefix: '/api/payment-types' });
   await app.register(posRoutes, { prefix: '/api/pos' });
+  await app.register(reportRoutes, { prefix: '/api/pos/reports' });
   await app.register(catalogRoutes, { prefix: '/api/products', kind: 'product' });
   await app.register(catalogRoutes, { prefix: '/api/services', kind: 'service' });
   await app.register(catalogRoutes, { prefix: '/api/packages', kind: 'package' });

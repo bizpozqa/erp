@@ -207,6 +207,8 @@ export const packageComponentSchema = z.object({
   quantity: z.coerce.number().positive('Must be more than 0').max(100_000).default(1),
 });
 
+export const COMMISSION_TYPES = ['percent', 'amount'] as const;
+
 /** One product, service or package. Fields that do not apply to a kind are ignored. */
 export const catalogItemSchema = z.object({
   code,
@@ -221,6 +223,16 @@ export const catalogItemSchema = z.object({
   barcode: optionalText(64),
   durationMinutes: optionalInt(100_000),
   validityDays: optionalInt(36_500),
+  /** Services: staff commission. "Percent" of the net line value, or a fixed "Value" per service. */
+  commissionType: z.preprocess((v) => {
+    if (v === null || v === undefined) return null;
+    const t = String(v).trim().toLowerCase();
+    if (!t) return null;
+    if (['%', 'percent', 'percentage', 'pct'].includes(t)) return 'percent';
+    if (['value', 'amount', 'fixed', 'flat'].includes(t)) return 'amount';
+    return t;
+  }, z.enum(COMMISSION_TYPES, { error: 'Use Percent or Value' }).nullable()).optional().transform((v) => v ?? null),
+  commissionValue: optionalMoney,
   status: z.enum(['active', 'inactive']).default('active'),
   components: z.array(packageComponentSchema).max(200).default([]),
   /**
@@ -231,6 +243,13 @@ export const catalogItemSchema = z.object({
     .preprocess(blankToNull, z.coerce.number({ error: 'Must be a number' }).min(-1_000_000).max(1_000_000_000).nullable())
     .optional()
     .transform((v) => (v === undefined || v === null ? null : Math.round(v * 1000) / 1000)),
+}).transform((v, ctx) => {
+  // A commission amount with no type means a percentage; no amount means no commission.
+  const commissionType = v.commissionValue ? (v.commissionType ?? 'percent') : null;
+  if (commissionType === 'percent' && (v.commissionValue ?? 0) > 100) {
+    ctx.addIssue({ code: 'custom', path: ['commissionValue'], message: 'A percentage cannot be more than 100' });
+  }
+  return { ...v, commissionType, commissionValue: commissionType ? v.commissionValue : null };
 });
 export type CatalogItemInput = z.input<typeof catalogItemSchema>;
 

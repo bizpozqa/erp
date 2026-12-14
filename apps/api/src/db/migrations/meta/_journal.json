@@ -57,6 +57,20 @@
       "when": 1797276547563,
       "tag": "0007_pos_shifts",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797277931010,
+      "tag": "0008_pos_reports",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797278929123,
+      "tag": "0009_staff_commission",
+      "breakpoints": true
     }
   ]
 }

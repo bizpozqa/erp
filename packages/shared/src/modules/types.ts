@@ -44,5 +44,8 @@ export interface ModuleManifest {
   /** True while the module is only a structural placeholder with no business logic. */
   placeholder?: boolean;
   permissions: PermissionDef[];
+  /** Entries shown under the "Applications" sidebar group. */
   navigation: NavItem[];
+  /** Main sidebar menus of their own (e.g. Reports), placed right after "Applications". */
+  menus?: NavItem[];
 }

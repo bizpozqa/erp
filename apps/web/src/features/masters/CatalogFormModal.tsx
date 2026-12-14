@@ -5,10 +5,11 @@ import { api } from '../../lib/api';
 import { useForm } from '../../lib/form';
 import type { CatalogConfig, CatalogRow, FieldKey } from './catalogConfig';
 
-const empty = { code: '', name: '', categoryId: '', unit: '', price: '', cost: '', taxRate: '', barcode: '', durationMinutes: '', validityDays: '', components: '', description: '', status: 'active', stock: '' };
+const empty = { code: '', name: '', categoryId: '', unit: '', price: '', cost: '', taxRate: '', barcode: '', durationMinutes: '', validityDays: '', commissionType: 'percent', commissionValue: '', components: '', description: '', status: 'active', stock: '' };
 type Values = typeof empty;
 
-export function CatalogFormModal({ open, onClose, onSaved, item, config, categories, branchName }: {
+export function CatalogFormModal({ open, onClose, onSaved, item, config, categories, branchName, currency }: {
+  currency?: string;
   /** The branch selected at the top; product stock is kept per branch. */
   branchName?: string | null;
   open: boolean; onClose: () => void; onSaved: () => void; item?: CatalogRow | null; config: CatalogConfig;
@@ -24,6 +25,7 @@ export function CatalogFormModal({ open, onClose, onSaved, item, config, categor
       const raw = k === 'components' ? item.componentsText : (item as any)[k];
       v[k] = raw === null || raw === undefined ? '' : String(raw);
     }
+    if (!v.commissionType) v.commissionType = 'percent';
     f.setValues(v);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, item]);
@@ -72,6 +74,21 @@ export function CatalogFormModal({ open, onClose, onSaved, item, config, categor
         return <Field key={k} label="Barcode" error={f.errors.barcode}><Input {...f.bind('barcode')} /></Field>;
       case 'durationMinutes':
         return <Field key={k} label="Duration (minutes)" error={f.errors.durationMinutes}><Input {...f.bind('durationMinutes')} type="number" min="0" step="1" /></Field>;
+      case 'commission': {
+        const pct = f.values.commissionType !== 'amount';
+        return (
+          <Field key={k} label="Staff commission" error={f.errors.commissionValue ?? f.errors.commissionType}
+            help={pct ? 'Percent of the service value after discount, for the staff chosen on the bill' : `Fixed value per service${currency ? ` (${currency})` : ''}, for the staff chosen on the bill`}>
+            <div className="flex gap-2">
+              <Select {...f.bind('commissionType')} className="w-28 shrink-0" aria-label="Commission type">
+                <option value="percent">%</option>
+                <option value="amount">Value</option>
+              </Select>
+              <Input {...f.bind('commissionValue')} type="number" min="0" max={pct ? '100' : undefined} step="0.01" inputMode="decimal" placeholder="No commission" aria-label="Commission" />
+            </div>
+          </Field>
+        );
+      }
       case 'validityDays':
         return <Field key={k} label="Validity (days)" error={f.errors.validityDays}><Input {...f.bind('validityDays')} type="number" min="0" step="1" /></Field>;
       case 'components':

@@ -12,7 +12,7 @@ import type { TenantUserContext } from '../../core/context';
 import { schema, withTenant, type Tx } from '../../core/db';
 import { badRequest, forbidden, notFound } from '../../core/errors';
 import { idParam, parse } from '../../core/validate';
-import { requirePermission, userCtx } from '../../plugins/guards';
+import { requireAnyPermission, requirePermission, userCtx } from '../../plugins/guards';
 
 const { catalogItems, categories, paymentTypes, users, posSales, posSaleItems, posSalePayments, branches, itemStock, packageItems, posShifts, tenants } = schema;
 
@@ -227,6 +227,22 @@ export default async function posRoutes(app: FastifyInstance) {
       }
       const total = cents(subtotal - discountAmount);
 
+      // Spread the bill discount over the lines by value (the last line takes the rounding),
+      // then work out staff commission on each service from its value after discount.
+      let discountLeft = discountAmount;
+      const priced = lines.map((l, n) => {
+        const share = n === lines.length - 1 ? cents(discountLeft) : subtotal ? cents((discountAmount * Number(l.lineTotal)) / subtotal) : 0;
+        discountLeft = cents(discountLeft - share);
+        const net = cents(Number(l.lineTotal) - share);
+        const item = byId.get(l.itemId)!;
+        const rate = item.kind === 'service' && l.staffUserId && item.commissionType && Number(item.commissionValue) > 0 ? Number(item.commissionValue) : null;
+        const commission = rate === null ? 0 : item.commissionType === 'percent' ? cents((net * rate) / 100) : cents(rate * Number(l.quantity));
+        return {
+          ...l, discountAmount: share.toFixed(2), netAmount: net.toFixed(2),
+          commissionType: rate === null ? null : item.commissionType, commissionRate: rate === null ? null : rate.toFixed(2), commissionAmount: commission.toFixed(2),
+        };
+      });
+
       // Tip goes on top of the bill, for one staff member of the branch or shared.
       const tipAmount = body.tip ? cents(body.tip.amount) : 0;
       let tipStaff: { id: string; fullName: string } | null = null;
@@ -273,7 +289,7 @@ export default async function posRoutes(app: FastifyInstance) {
           notes: body.notes ?? null, shiftId: shift.id, businessDate: shift.businessDate,
         })
         .returning();
-      await tx.insert(posSaleItems).values(lines.map((l) => ({ ...l, saleId: s.id })));
+      await tx.insert(posSaleItems).values(priced.map((l) => ({ ...l, saleId: s.id })));
       await tx.insert(posSalePayments).values(pays.map((p) => ({ ...p, amount: p.amount.toFixed(2), saleId: s.id })));
 
       // Take sold products out of this branch's stock; a package takes out the products it contains.
@@ -312,12 +328,12 @@ export default async function posRoutes(app: FastifyInstance) {
     });
   });
 
-  app.get('/sales/:id', { preHandler: [requirePermission(POS.open)] }, async (req) => {
+  app.get('/sales/:id', { preHandler: [requireAnyPermission(POS.open, POS.reports)] }, async (req) => {
     const a = userCtx(req);
     const id = idParam((req.params as any).id, 'Sale');
     const s = await getSale(a, id);
-    // Without the sales-history permission, staff can only reopen their own receipts.
-    if (s.cashierUserId !== a.userId && !a.permissions.has(POS.salesView)) throw notFound('Sale');
+    // Without the sales-history or reports permission, staff can only reopen their own receipts.
+    if (s.cashierUserId !== a.userId && !a.permissions.has(POS.salesView) && !a.permissions.has(POS.reports)) throw notFound('Sale');
     return s;
   });
 }

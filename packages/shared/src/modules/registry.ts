@@ -47,9 +47,13 @@ export function buildNavigation(opts: {
   const apps = MODULES.filter((m) => m.key !== CORE_MODULE_KEY && opts.enabledModules.has(m.key))
     .flatMap((m) => m.navigation);
   const appItems = filter(apps);
+  let at = 1;
   if (appItems.length) {
     // Insert applications right after the dashboard.
-    nav.splice(1, 0, { key: 'applications', label: 'Applications', icon: 'AppWindow', children: appItems });
+    nav.splice(at++, 0, { key: 'applications', label: 'Applications', icon: 'AppWindow', children: appItems });
   }
+  // Then any main menus that enabled modules add (e.g. Reports).
+  const menus = filter(MODULES.filter((m) => m.key !== CORE_MODULE_KEY && opts.enabledModules.has(m.key)).flatMap((m) => m.menus ?? []));
+  nav.splice(at, 0, ...menus);
   return nav;
 }
