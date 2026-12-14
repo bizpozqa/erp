@@ -85,6 +85,8 @@ export function CatalogTab({ config }: { config: CatalogConfig }) {
         taxRate: Number(r.taxRate),
         components: r.componentsText ?? '',
         status: r.status === 'active' ? 'Active' : 'Inactive',
+        commissionType: r.commissionType === 'percent' ? 'Percent' : r.commissionType === 'amount' ? 'Value' : null,
+        commissionValue: r.commissionValue === null ? null : Number(r.commissionValue),
       }));
       await exportRows(config.sheet, rows, `${config.title.toLowerCase()}-${new Date().toISOString().slice(0, 10)}.xlsx`);
     } catch {
@@ -140,6 +142,10 @@ export function CatalogTab({ config }: { config: CatalogConfig }) {
             { key: 'name', header: 'Name', cell: (r) => <div className="max-w-[16rem]"><p className="truncate font-medium text-slate-800">{r.name}</p>{r.barcode && <p className="truncate text-xs text-slate-500">{r.barcode}</p>}</div> },
             { key: 'category', header: 'Category', hideOnMobile: true, cell: (r) => r.category ?? <span className="text-slate-400">—</span> },
             { key: 'extra', header: extra.header, hideOnMobile: true, cell: extra.cell },
+            ...(config.kind === 'service' ? [{
+              key: 'commission', header: 'Commission', hideOnMobile: true, className: 'whitespace-nowrap',
+              cell: (r: CatalogRow) => (r.commissionType === 'percent' ? `${Number(r.commissionValue)}%` : r.commissionType === 'amount' ? fmtMoney(r.commissionValue ?? 0, currency) : '—'),
+            }] : []),
             { key: 'price', header: 'Price', className: 'text-right whitespace-nowrap', cell: (r) => fmtMoney(r.price, currency) },
             ...(config.kind === 'product'
               ? [{
@@ -162,7 +168,7 @@ export function CatalogTab({ config }: { config: CatalogConfig }) {
         />
         {q.data && <Pagination page={list.page} pageSize={q.data.pageSize} total={q.data.total} onPage={list.setPage} />}
       </Card>
-      <CatalogFormModal open={editing !== undefined} item={editing} config={config} categories={cats.data?.items ?? []} branchName={branchName} onClose={() => setEditing(undefined)} onSaved={reload} />
+      <CatalogFormModal open={editing !== undefined} item={editing} config={config} categories={cats.data?.items ?? []} branchName={branchName} currency={currency} onClose={() => setEditing(undefined)} onSaved={reload} />
       <BulkImportModal
         open={importing}
         onClose={() => setImporting(false)}
@@ -178,6 +184,7 @@ export function CatalogTab({ config }: { config: CatalogConfig }) {
           notes: [
             `Prices are in ${currency}. Status is Active or Inactive (blank = Active).`,
             'Category: the name of a category from the Categories tab (add new ones there first).',
+            ...(config.kind === 'service' ? ['Commission type: Percent (of the value after discount) or Value (fixed per service). Leave Commission empty for none.'] : []),
             ...(config.kind === 'package' ? ['Includes: product or service codes with quantities, e.g. BP01:1; SV01:2. Add those products and services first.'] : []),
           ],
         }}

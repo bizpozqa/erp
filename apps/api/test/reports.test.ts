@@ -16,7 +16,8 @@ beforeAll(async () => {
   for (const [path, body] of [
     ['/api/products', { code: 'BP01', name: 'POS terminal', price: 2450 }],
     ['/api/products', { code: 'BP02', name: 'Printer', price: 650 }],
-    ['/api/services', { code: 'SV01', name: 'Installation', price: 250 }],
+    ['/api/services', { code: 'SV01', name: 'Installation', price: 250, commissionType: 'percent', commissionValue: 10 }],
+    ['/api/services', { code: 'SV02', name: 'Training', price: 100, commissionType: 'Value', commissionValue: 15 }],
     ['/api/packages', { code: 'PK01', name: 'Starter', price: 3000, components: [{ code: 'BP01', quantity: 1 }] }],
   ] as const) ids[body.code] = (await owner.post(path, body)).json().id;
   for (const p of (await owner.get('/api/payment-types')).json().items) pay[p.code] = p.id;
@@ -106,7 +107,52 @@ describe('Access', () => {
   it('shows the Reports menu to those who may see it', async () => {
     const menu = (s: any) => s.me.navigation.find((n: any) => n.key === 'reports');
     const o = menu(await login(app, 'ACME', 'acme.owner'));
-    expect(o.children.map((c: any) => c.label)).toEqual(['Sales Report', 'Staff wise Sales Report', 'Sales Analysis']);
+    expect(o.children.map((c: any) => c.label)).toEqual(['Sales Report', 'Staff wise Sales Report', 'Sales Analysis', 'Staff Commission Report']);
     expect(menu(await login(app, 'ACME', 'acme.cashier'))).toBeUndefined();
+  });
+});
+
+describe('Staff commission', () => {
+  it('rejects a percentage over 100 and keeps the commission on the service', async () => {
+    const bad = await owner.post('/api/services', { code: 'SV09', name: 'Bad', price: 10, commissionType: 'percent', commissionValue: 120 });
+    expect(bad.statusCode).toBe(400);
+    const sv = (await owner.get(`/api/services/${ids.SV01}`)).json();
+    expect(sv).toMatchObject({ commissionType: 'percent', commissionValue: '10.00' });
+  });
+
+  it('works out commission after the bill discount, for the chosen staff', async () => {
+    // 2 x Training (fixed 15 each) for Max + Installation (10%) for Dana, 10% off the bill, tip 30 to Dana.
+    await owner.post('/api/auth/switch-branch', { branchId: seed.acme.branches.DT });
+    const s = await owner.post('/api/pos/sales', {
+      items: [
+        { itemId: ids.SV01, quantity: 1, staffUserId: seed.acme.users.bmDowntown },
+        { itemId: ids.SV02, quantity: 2, staffUserId: seed.acme.users.manager },
+      ],
+      discount: { type: 'percent', value: 10 },
+      tip: { amount: 30, staffUserId: seed.acme.users.bmDowntown },
+      payments: [{ paymentTypeId: pay.CARD, amount: 435 }],
+    });
+    expect(s.statusCode, s.body).toBe(201);
+    const lines = s.json().items;
+    expect(lines.map((l: any) => [l.name, l.discountAmount, l.netAmount, l.commissionAmount])).toEqual([
+      ['Installation', '25.00', '225.00', '22.50'],
+      ['Training', '20.00', '180.00', '30.00'],
+    ]);
+
+    const r = (await owner.get('/api/pos/reports/commission')).json();
+    // The first Installation (before commission was set in this test file it was already 10%) also counts.
+    const dana = r.staff.find((x: any) => x.name === 'Dana Downtown');
+    expect(dana.tips).toBe(50); // 20 earlier + 30 now
+    const row = r.rows.find((x: any) => x.service === 'Training');
+    expect(row).toMatchObject({ staffName: 'Mark Manager', quantity: 2, value: 200, discount: 20, net: 180, commissionType: 'amount', commissionRate: 15, commission: 30, paidBy: 'Card' });
+    expect(r.staffOptions.map((x: any) => x.name)).toEqual(['Dana Downtown', 'Mark Manager']);
+
+    const only = (await owner.get(`/api/pos/reports/commission?staffId=${seed.acme.users.manager}`)).json();
+    expect(only.rows).toHaveLength(1);
+    expect(only.totals).toMatchObject({ services: 2, net: 180, commission: 30, tips: 0 });
+
+    // Report viewers can open the invoice.
+    const inv = await owner.get(`/api/pos/sales/${row.saleId}`);
+    expect(inv.statusCode).toBe(200);
   });
 });

@@ -5,15 +5,15 @@
  */
 import { useQuery } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { Download } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { Download, Eye } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
 import { NavLink, useSearchParams } from 'react-router-dom';
-import { Button, Card, EmptyState, ErrorState, PageHeader, Spinner } from '../../components/ui';
+import { Button, Card, EmptyState, ErrorState, Modal, PageHeader, Spinner } from '../../components/ui';
 import { api } from '../../lib/api';
 import { useTenantMe } from '../../lib/auth';
 import { exportRows, type SheetColumn } from '../../lib/excel';
 
-type Tab = 'sales' | 'staff' | 'analysis';
+type Tab = 'sales' | 'staff' | 'analysis' | 'commission';
 type Money = { bills: number; gross: number; discount: number; net: number; tips: number; collected: number; payments: Record<string, number> };
 interface Report {
   from: string; to: string; today: string; branchId: string | null;
@@ -30,10 +30,22 @@ interface Report {
   byHour: { hour: number; bills: number; net: number }[];
 }
 
+interface CommissionRow {
+  id: string; saleId: string; invoiceNo: string; businessDate: string; time: string; branchName: string; service: string; quantity: number;
+  staffUserId: string; staffName: string; value: number; discount: number; net: number; tip: number; paidBy: string;
+  commissionType: 'percent' | 'amount' | null; commissionRate: number | null; commission: number;
+}
+type CommissionSum = { services: number; value: number; discount: number; net: number; tips: number; commission: number };
+interface CommissionReport {
+  from: string; to: string; today: string; staffOptions: { id: string; name: string }[];
+  totals: CommissionSum; staff: (CommissionSum & { id: string; name: string })[]; rows: CommissionRow[];
+}
+
 const TABS: { key: Tab; label: string; hint: string }[] = [
   { key: 'sales', label: 'Sales Report', hint: 'Every bill by business day. A day runs from Day Open to Close, even past midnight.' },
   { key: 'staff', label: 'Staff wise Sales Report', hint: 'Services and packages per staff member, tips they received, and what each cashier took.' },
   { key: 'analysis', label: 'Sales Analysis', hint: 'Trends and what sells: by day, type, category, item, payment and hour.' },
+  { key: 'commission', label: 'Staff Commission Report', hint: 'Every service a staff member did, after discount, with the commission they earned.' },
 ];
 
 // ---- dates ------------------------------------------------------------------------------------
@@ -53,12 +65,13 @@ const shift = (d: string, days: number) => {
 };
 const fmtDay = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
 
+/** Daily = today, Weekly = this week from Sunday, Monthly = this month. Custom = the From/To dates. */
 function presets(today: string) {
+  const weekday = new Date(`${today}T00:00:00Z`).getUTCDay(); // 0 = Sunday
   return [
-    { key: 'today', label: 'Today', from: today, to: today },
-    { key: 'yesterday', label: 'Yesterday', from: shift(today, -1), to: shift(today, -1) },
-    { key: '7d', label: 'Last 7 days', from: shift(today, -6), to: today },
-    { key: 'month', label: 'This month', from: `${today.slice(0, 8)}01`, to: today },
+    { key: 'daily', label: 'Daily', from: today, to: today },
+    { key: 'weekly', label: 'Weekly', from: shift(today, -weekday), to: today },
+    { key: 'monthly', label: 'Monthly', from: `${today.slice(0, 8)}01`, to: today },
   ];
 }
 
@@ -77,16 +90,35 @@ export function ReportsPage({ tab }: { tab: Tab }) {
     setParams(next, { replace: true });
   };
 
+  const staffId = params.get('staff') || '';
+  const isCommission = tab === 'commission';
   const q = useQuery({
     queryKey: ['reports', 'sales', from, to, branchId],
     queryFn: () => api.get<Report>('/api/pos/reports/sales', { from, to, branchId }),
+    enabled: !isCommission,
   });
+  const cq = useQuery({
+    queryKey: ['reports', 'commission', from, to, branchId, staffId],
+    queryFn: () => api.get<CommissionReport>('/api/pos/reports/commission', { from, to, branchId, staffId }),
+    enabled: isCommission,
+  });
+  const [invoiceId, setInvoiceId] = useState<string | null>(null);
   const money = (v: number) => new Intl.NumberFormat(undefined, { style: 'currency', currency: me.tenant.currency }).format(v);
   const info = TABS.find((t) => t.key === tab)!;
   const qs = params.toString() ? `?${params.toString()}` : '';
   const r = q.data;
 
   const exportSheet = async () => {
+    if (isCommission) {
+      if (!cq.data) return;
+      await exportRows([
+        { key: 'businessDate', title: 'Business day', width: 12 }, { key: 'time', title: 'Time', width: 10 }, { key: 'invoiceNo', title: 'Invoice', width: 14 },
+        { key: 'staffName', title: 'Staff', width: 20 }, { key: 'service', title: 'Service', width: 26 }, { key: 'quantity', title: 'Qty', width: 6 },
+        { key: 'value', title: 'Value' }, { key: 'discount', title: 'Discount' }, { key: 'net', title: 'Net item value' }, { key: 'tip', title: 'Tip' },
+        { key: 'paidBy', title: 'Payment', width: 16 }, { key: 'rate', title: 'Commission %/value', width: 16 }, { key: 'commission', title: 'Commission' },
+      ], cq.data.rows.map((x) => ({ ...x, rate: rateText(x, money) })), `staff-commission-${from}${to !== from ? `-to-${to}` : ''}.xlsx`);
+      return;
+    }
     if (!r) return;
     const name = `${tab}-report-${from}${to !== from ? `-to-${to}` : ''}.xlsx`;
     const payCols: SheetColumn[] = r.paymentTypes.map((p) => ({ key: `pay_${p.id}`, title: p.name, width: 14 }));
@@ -113,7 +145,7 @@ export function ReportsPage({ tab }: { tab: Tab }) {
       <PageHeader
         title={info.label}
         description={info.hint}
-        actions={<Button variant="secondary" icon={<Download className="h-4 w-4" />} onClick={exportSheet} disabled={!r || !r.totals.bills}>Export Excel</Button>}
+        actions={<Button variant="secondary" icon={<Download className="h-4 w-4" />} onClick={exportSheet} disabled={isCommission ? !cq.data?.rows.length : !r || !r.totals.bills}>Export Excel</Button>}
       />
       <nav className="mb-4 flex gap-1 overflow-x-auto border-b border-slate-200">
         {TABS.map((t) => (
@@ -135,9 +167,13 @@ export function ReportsPage({ tab }: { tab: Tab }) {
               </button>
             );
           })}
+          <button type="button" onClick={() => (document.getElementById('report-from') as HTMLInputElement | null)?.showPicker?.()}
+            className={clsx('rounded-lg px-3 py-1.5 text-sm font-medium', !presets(today).some((p) => p.from === from && p.to === to) ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200')}>
+            Custom
+          </button>
         </div>
         <label className="flex items-center gap-2 text-sm text-slate-600">From
-          <input type="date" value={from} max={today} onChange={(e) => e.target.value && set({ from: e.target.value, to: e.target.value > to ? e.target.value : to })}
+          <input id="report-from" type="date" value={from} max={today} onChange={(e) => e.target.value && set({ from: e.target.value, to: e.target.value > to ? e.target.value : to })}
             className="rounded-lg border border-slate-300 px-2 py-1.5 text-sm" />
         </label>
         <label className="flex items-center gap-2 text-sm text-slate-600">To
@@ -145,6 +181,15 @@ export function ReportsPage({ tab }: { tab: Tab }) {
             className="rounded-lg border border-slate-300 px-2 py-1.5 text-sm" />
         </label>
         <div className="flex-1" />
+        {isCommission && (
+          <label className="flex items-center gap-2 text-sm text-slate-600">Staff
+            <select value={staffId} onChange={(e) => set({ staff: e.target.value })} className="rounded-lg border border-slate-300 px-2 py-1.5 text-sm">
+              <option value="">All staff</option>
+              {(cq.data?.staffOptions ?? []).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+              {staffId && cq.data && !cq.data.staffOptions.some((x) => x.id === staffId) && <option value={staffId}>Chosen staff</option>}
+            </select>
+          </label>
+        )}
         <label className="flex items-center gap-2 text-sm text-slate-600">Branch
           <select value={branchId} onChange={(e) => set({ branch: e.target.value })} className="rounded-lg border border-slate-300 px-2 py-1.5 text-sm">
             <option value="">All my branches</option>
@@ -153,7 +198,9 @@ export function ReportsPage({ tab }: { tab: Tab }) {
         </label>
       </div>
 
-      {q.isLoading ? <Spinner /> : q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} /> : r && (
+      {isCommission ? (
+        cq.isLoading ? <Spinner /> : cq.isError ? <ErrorState error={cq.error} onRetry={() => cq.refetch()} /> : cq.data && <CommissionTab r={cq.data} money={money} onInvoice={setInvoiceId} />
+      ) : q.isLoading ? <Spinner /> : q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} /> : r && (
         <>
           <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-5">
             <Kpi label="Net sales" value={money(r.totals.net)} hint={`${r.totals.bills} bill${r.totals.bills === 1 ? '' : 's'}`} />
@@ -164,9 +211,10 @@ export function ReportsPage({ tab }: { tab: Tab }) {
           </div>
           {!r.totals.bills ? (
             <Card><EmptyState title="No sales in these days" description="Pick other dates or another branch." /></Card>
-          ) : tab === 'sales' ? <SalesTab r={r} money={money} /> : tab === 'staff' ? <StaffTab r={r} money={money} /> : <AnalysisTab r={r} money={money} />}
+          ) : tab === 'sales' ? <SalesTab r={r} money={money} onInvoice={setInvoiceId} /> : tab === 'staff' ? <StaffTab r={r} money={money} /> : <AnalysisTab r={r} money={money} />}
         </>
       )}
+      <InvoiceModal id={invoiceId} money={money} onClose={() => setInvoiceId(null)} />
     </div>
   );
 }
@@ -183,8 +231,8 @@ function Kpi({ label, value, hint }: { label: string; value: string; hint: strin
 
 // ---- tables -----------------------------------------------------------------------------------
 
-const th = 'whitespace-nowrap border-b border-slate-200 bg-slate-50 px-3 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-slate-600';
-const td = 'whitespace-nowrap border-b border-slate-100 px-3 py-2.5 tabular-nums';
+const th = 'whitespace-nowrap border-b border-slate-200 bg-slate-50 px-2.5 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-slate-600';
+const td = 'whitespace-nowrap border-b border-slate-100 px-2.5 py-2.5 tabular-nums';
 const num = 'text-right';
 
 function Table({ head, children, foot }: { head: ReactNode; children: ReactNode; foot?: ReactNode }) {
@@ -201,7 +249,7 @@ function Table({ head, children, foot }: { head: ReactNode; children: ReactNode;
 
 type TabProps = { r: Report; money: (v: number) => string };
 
-function SalesTab({ r, money }: TabProps) {
+function SalesTab({ r, money, onInvoice }: TabProps & { onInvoice: (id: string) => void }) {
   const payCells = (m: Money) => r.paymentTypes.map((p) => <td key={p.id} className={clsx(td, num)}>{money(m.payments[p.id] ?? 0)}</td>);
   const row = (label: ReactNode, m: Money) => (
     <>
@@ -236,7 +284,7 @@ function SalesTab({ r, money }: TabProps) {
         </>}>
           {r.bills.map((b) => (
             <tr key={b.id}>
-              <td className={clsx(td, 'font-medium text-brand-700')}>{b.invoiceNo}</td>
+              <td className={td}><button type="button" onClick={() => onInvoice(b.id)} className="font-medium text-brand-700 hover:underline">{b.invoiceNo}</button></td>
               <td className={td}>{fmtDay(b.businessDate)}</td>
               <td className={td}>{b.time}</td>
               <td className={td}>{b.branchName}</td>
@@ -388,4 +436,121 @@ function AnalysisTab({ r, money }: TabProps) {
       </Card>
     </div>
   );
+}
+
+// ---- staff commission -------------------------------------------------------------------------
+
+const rateText = (x: { commissionType: string | null; commissionRate: number | null }, money: (v: number) => string) =>
+  x.commissionType === 'percent' ? `${x.commissionRate}%` : x.commissionType === 'amount' ? `${money(x.commissionRate ?? 0)} each` : '—';
+
+function CommissionTab({ r, money, onInvoice }: { r: CommissionReport; money: (v: number) => string; onInvoice: (id: string) => void }) {
+  const t = r.totals;
+  return (
+    <div className="space-y-4">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+        <Kpi label="Services" value={String(t.services)} hint="done by staff" />
+        <Kpi label="Value" value={money(t.value)} hint="before discount" />
+        <Kpi label="Net item value" value={money(t.net)} hint={`after ${money(t.discount)} discount`} />
+        <Kpi label="Tips" value={money(t.tips)} hint="given to these staff" />
+        <Kpi label="Commission" value={money(t.commission)} hint="to pay staff" />
+      </div>
+      {!r.rows.length ? <Card><EmptyState title="No services in these days" description="Pick other dates, another branch or another staff member." /></Card> : (
+        <>
+          {r.staff.length > 1 && (
+            <Card title="By staff" padded={false}>
+              <Table head={<>
+                <th className={th}>Staff</th><th className={clsx(th, num)}>Services</th><th className={clsx(th, num)}>Value</th><th className={clsx(th, num)}>Discount</th>
+                <th className={clsx(th, num)}>Net item value</th><th className={clsx(th, num)}>Tips</th><th className={clsx(th, num)}>Commission</th>
+              </>} foot={<tr><td className={td}>Total</td><td className={clsx(td, num)}>{t.services}</td><td className={clsx(td, num)}>{money(t.value)}</td><td className={clsx(td, num)}>{money(t.discount)}</td><td className={clsx(td, num)}>{money(t.net)}</td><td className={clsx(td, num)}>{money(t.tips)}</td><td className={clsx(td, num)}>{money(t.commission)}</td></tr>}>
+                {r.staff.map((x) => (
+                  <tr key={x.id}>
+                    <td className={clsx(td, 'font-medium')}>{x.name}</td><td className={clsx(td, num)}>{x.services}</td><td className={clsx(td, num)}>{money(x.value)}</td>
+                    <td className={clsx(td, num)}>{money(x.discount)}</td><td className={clsx(td, num)}>{money(x.net)}</td><td className={clsx(td, num)}>{money(x.tips)}</td>
+                    <td className={clsx(td, num, 'font-semibold')}>{money(x.commission)}</td>
+                  </tr>
+                ))}
+              </Table>
+            </Card>
+          )}
+          <Card title={`Invoices (${new Set(r.rows.map((x) => x.saleId)).size})`} padded={false}>
+            <Table head={<>
+              <th className={th}>Date &amp; time</th><th className={th}>Invoice</th><th className={th}>Staff</th><th className={th}>Service</th>
+              <th className={clsx(th, num)}>Value</th><th className={clsx(th, num)}>Discount</th><th className={clsx(th, num)}>Net value</th><th className={clsx(th, num)}>Tip</th>
+              <th className={th}>Payment</th><th className={clsx(th, num)}>Comm. %</th><th className={clsx(th, num)}>Commission</th><th className={th} />
+            </>}>
+              {r.rows.map((x) => (
+                <tr key={x.id}>
+                  <td className={td}>{fmtDay(x.businessDate)}<span className="block text-xs text-slate-500">{x.time}</span></td>
+                  <td className={clsx(td, 'font-medium text-slate-700')}>{x.invoiceNo}</td>
+                  <td className={td}>{x.staffName}</td>
+                  <td className={td}>{x.service}{x.quantity !== 1 && <span className="text-slate-500"> × {x.quantity}</span>}</td>
+                  <td className={clsx(td, num)}>{money(x.value)}</td>
+                  <td className={clsx(td, num)}>{x.discount ? money(x.discount) : '—'}</td>
+                  <td className={clsx(td, num)}>{money(x.net)}</td>
+                  <td className={clsx(td, num)}>{x.tip ? money(x.tip) : '—'}</td>
+                  <td className={td}>{x.paidBy}</td>
+                  <td className={clsx(td, num)}>{rateText(x, money)}</td>
+                  <td className={clsx(td, num, 'font-semibold')}>{money(x.commission)}</td>
+                  <td className={clsx(td, 'py-1.5')}><Button size="sm" variant="secondary" icon={<Eye className="h-4 w-4" />} onClick={() => onInvoice(x.saleId)}>Show invoice</Button></td>
+                </tr>
+              ))}
+            </Table>
+          </Card>
+        </>
+      )}
+    </div>
+  );
+}
+
+interface Invoice {
+  id: string; invoiceNo: string; branchName: string; cashierName: string; createdAt: string; businessDate: string | null;
+  subtotal: string; discountAmount: string; tipAmount: string; tipStaffName: string | null; total: string; changeDue: string | null;
+  items: { id: string; name: string; kind: string; quantity: string; lineTotal: string; discountAmount: string; netAmount: string | null; staffName: string | null; commissionAmount: string }[];
+  payments: { id: string; paymentTypeName: string; amount: string; reference: string | null }[];
+}
+
+/** One invoice as it was billed, with each line's discount share and staff commission. */
+function InvoiceModal({ id, money, onClose }: { id: string | null; money: (v: number) => string; onClose: () => void }) {
+  const q = useQuery({ queryKey: ['pos', 'sale', id], queryFn: () => api.get<Invoice>(`/api/pos/sales/${id}`), enabled: !!id });
+  const s = q.data;
+  const m = (v: string | number | null) => money(Number(v ?? 0));
+  return (
+    <Modal open={!!id} onClose={onClose} title={s ? `Invoice ${s.invoiceNo}` : 'Invoice'} size="lg" footer={<Button variant="secondary" onClick={onClose}>Close</Button>}>
+      {q.isLoading ? <Spinner /> : q.isError ? <ErrorState error={q.error} /> : s && (
+        <div className="space-y-4 text-sm">
+          <div className="grid grid-cols-2 gap-x-6 gap-y-1 text-slate-600 sm:grid-cols-4">
+            <div><p className="text-xs text-slate-400">Date</p>{new Date(s.createdAt).toLocaleString()}</div>
+            <div><p className="text-xs text-slate-400">Business day</p>{s.businessDate ? fmtDay(s.businessDate) : '—'}</div>
+            <div><p className="text-xs text-slate-400">Branch</p>{s.branchName}</div>
+            <div><p className="text-xs text-slate-400">Cashier</p>{s.cashierName}</div>
+          </div>
+          <Table head={<>
+            <th className={th}>Item</th><th className={th}>Staff</th><th className={clsx(th, num)}>Qty</th><th className={clsx(th, num)}>Value</th>
+            <th className={clsx(th, num)}>Discount</th><th className={clsx(th, num)}>Net</th><th className={clsx(th, num)}>Commission</th>
+          </>}>
+            {s.items.map((i) => (
+              <tr key={i.id}>
+                <td className={td}>{i.name}</td><td className={td}>{i.staffName ?? '—'}</td><td className={clsx(td, num)}>{Number(i.quantity)}</td>
+                <td className={clsx(td, num)}>{m(i.lineTotal)}</td><td className={clsx(td, num)}>{Number(i.discountAmount) ? m(i.discountAmount) : '—'}</td>
+                <td className={clsx(td, num)}>{m(i.netAmount ?? Number(i.lineTotal) - Number(i.discountAmount))}</td>
+                <td className={clsx(td, num)}>{Number(i.commissionAmount) ? m(i.commissionAmount) : '—'}</td>
+              </tr>
+            ))}
+          </Table>
+          <div className="ml-auto max-w-xs space-y-1">
+            <Line label="Subtotal" value={m(s.subtotal)} />
+            {!!Number(s.discountAmount) && <Line label="Discount" value={`− ${m(s.discountAmount)}`} />}
+            {!!Number(s.tipAmount) && <Line label={`Tip${s.tipStaffName ? ` (${s.tipStaffName})` : ''}`} value={m(s.tipAmount)} />}
+            <Line label="Total" value={m(s.total)} bold />
+            {s.payments.map((p) => <Line key={p.id} label={`Paid by ${p.paymentTypeName}${p.reference ? ` (${p.reference})` : ''}`} value={m(p.amount)} />)}
+            {!!Number(s.changeDue) && <Line label="Change" value={m(s.changeDue)} />}
+          </div>
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+function Line({ label, value, bold }: { label: string; value: string; bold?: boolean }) {
+  return <div className={clsx('flex justify-between gap-4', bold ? 'border-t border-slate-200 pt-1 font-semibold text-slate-900' : 'text-slate-600')}><span>{label}</span><span className="tabular-nums">{value}</span></div>;
 }

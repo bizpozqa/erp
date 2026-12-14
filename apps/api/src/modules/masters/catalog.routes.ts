@@ -46,6 +46,8 @@ function valuesFor(kind: CatalogKind, b: Body) {
     barcode: kind === 'product' ? b.barcode ?? null : null,
     durationMinutes: kind === 'service' ? b.durationMinutes : null,
     validityDays: kind === 'package' ? b.validityDays : null,
+    commissionType: kind === 'service' ? b.commissionType : null,
+    commissionValue: kind === 'service' && b.commissionValue !== null ? String(b.commissionValue) : null,
     status: b.status,
   };
 }

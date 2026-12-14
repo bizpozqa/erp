@@ -17,6 +17,9 @@ export interface CatalogRow {
   barcode: string | null;
   durationMinutes: number | null;
   validityDays: number | null;
+  /** Services: staff commission, 'percent' or a fixed 'amount' per service. */
+  commissionType: 'percent' | 'amount' | null;
+  commissionValue: string | null;
   status: string;
   /** Products: stock in the current branch; null = not tracked. */
   stock?: number | null;
@@ -24,7 +27,7 @@ export interface CatalogRow {
   components?: { code: string; name: string; quantity: string }[];
 }
 
-export type FieldKey = 'code' | 'name' | 'categoryId' | 'unit' | 'price' | 'cost' | 'taxRate' | 'barcode' | 'durationMinutes' | 'validityDays' | 'components' | 'description' | 'status' | 'stock';
+export type FieldKey = 'code' | 'name' | 'categoryId' | 'unit' | 'price' | 'cost' | 'taxRate' | 'barcode' | 'durationMinutes' | 'validityDays' | 'commission' | 'components' | 'description' | 'status' | 'stock';
 
 export interface CatalogConfig {
   kind: CatalogKind;
@@ -79,11 +82,15 @@ export const CATALOG: Record<CatalogKind, CatalogConfig> = {
     codeLabel: 'Code',
     perms: P.services,
     searchHint: 'Search code, name or category',
-    fields: ['code', 'name', 'categoryId', 'durationMinutes', 'price', 'cost', 'taxRate', 'status', 'description'],
-    sheet: [sc.code, sc.name, sc.category, { key: 'durationMinutes', title: 'Duration (minutes)', width: 12 }, sc.price, sc.cost, sc.taxRate, sc.description, sc.status],
+    fields: ['code', 'name', 'categoryId', 'durationMinutes', 'price', 'cost', 'commission', 'taxRate', 'status', 'description'],
+    sheet: [
+      sc.code, sc.name, sc.category, { key: 'durationMinutes', title: 'Duration (minutes)', width: 12 }, sc.price, sc.cost,
+      { key: 'commissionType', title: 'Commission type', width: 14, hint: 'Percent or Value' }, { key: 'commissionValue', title: 'Commission', width: 12 },
+      sc.taxRate, sc.description, sc.status,
+    ],
     examples: [
-      { code: 'SV01', name: 'On-site installation', category: 'Installation', durationMinutes: 120, price: 250, status: 'Active' },
-      { code: 'SV02', name: 'Staff training', category: 'Training', durationMinutes: 90, price: 200, status: 'Active' },
+      { code: 'SV01', name: 'On-site installation', category: 'Installation', durationMinutes: 120, price: 250, commissionType: 'Percent', commissionValue: 10, status: 'Active' },
+      { code: 'SV02', name: 'Staff training', category: 'Training', durationMinutes: 90, price: 200, commissionType: 'Value', commissionValue: 20, status: 'Active' },
     ],
   },
   package: {

@@ -187,6 +187,86 @@ export async function salesReport(a: TenantUserContext, input: unknown) {
   });
 }
 
+const commissionQuery = query.extend({ staffId: z.uuid().optional() });
+
+/**
+ * Staff commission: every service line done by a staff member in the chosen days, with its
+ * value, share of the bill discount, net value, the tip given to that staff member on the
+ * invoice, how the bill was paid and the commission earned (worked out when the bill was made).
+ */
+export async function commissionReport(a: TenantUserContext, input: unknown) {
+  const q = parse(commissionQuery, input);
+  return withTenant(a.tenantId, async (tx) => {
+    const [{ today }] = await tx.select({ today: sql<string>`(now() at time zone ${tenants.timezone})::date::text` })
+      .from(tenants).where(eq(tenants.id, a.tenantId));
+    const from = q.from ?? q.to ?? today;
+    const to = q.to ?? q.from ?? today;
+    if (from > to) throw badRequest('The start date is after the end date.');
+    const allowed = a.allBranches ? null : a.branches.map((b) => b.id);
+    if (q.branchId && allowed && !allowed.includes(q.branchId)) throw badRequest('You do not have access to that branch.');
+    const branchIds = q.branchId ? [q.branchId] : allowed;
+
+    const inRange = and(
+      eq(posSales.tenantId, a.tenantId), eq(posSales.status, 'completed'), between(posSales.businessDate, from, to),
+      branchIds ? (branchIds.length ? inArray(posSales.branchId, branchIds) : sql`false`) : undefined,
+      eq(posSaleItems.kind, 'service'), sql`${posSaleItems.staffUserId} is not null`,
+    );
+    const lines = await tx
+      .select({
+        lineId: posSaleItems.id, saleId: posSales.id, number: posSales.number, businessDate: posSales.businessDate, createdAt: posSales.createdAt,
+        time: sql<string>`to_char(${posSales.createdAt} at time zone coalesce(${branches.timezone}, ${tenants.timezone}, 'UTC'), 'HH12:MI AM')`,
+        branchName: branches.name, paymentTypeName: posSales.paymentTypeName,
+        tip: posSales.tipAmount, tipStaffUserId: posSales.tipStaffUserId,
+        service: posSaleItems.name, quantity: posSaleItems.quantity, value: posSaleItems.lineTotal,
+        discount: posSaleItems.discountAmount, net: posSaleItems.netAmount,
+        staffUserId: posSaleItems.staffUserId, staffName: posSaleItems.staffName,
+        commissionType: posSaleItems.commissionType, commissionRate: posSaleItems.commissionRate, commission: posSaleItems.commissionAmount,
+      })
+      .from(posSaleItems)
+      .innerJoin(posSales, eq(posSales.id, posSaleItems.saleId))
+      .innerJoin(branches, eq(branches.id, posSales.branchId))
+      .innerJoin(tenants, eq(tenants.id, posSales.tenantId))
+      .where(inRange)
+      .orderBy(asc(posSales.businessDate), asc(posSales.createdAt), asc(posSaleItems.position));
+
+    // Staff to pick from: everyone who did a service in these days.
+    const staffNames = new Map<string, string>();
+    for (const l of lines) staffNames.set(l.staffUserId!, l.staffName ?? 'Staff');
+    const chosen = q.staffId ? lines.filter((l) => l.staffUserId === q.staffId) : lines;
+
+    // A tip given to a staff member is shown once, on their first service line of that invoice.
+    const tipShown = new Set<string>();
+    type Sum = { services: number; value: number; discount: number; net: number; tips: number; commission: number };
+    const zero = (): Sum => ({ services: 0, value: 0, discount: 0, net: 0, tips: 0, commission: 0 });
+    const totals = zero();
+    const perStaff = new Map<string, Sum>();
+    const rows = chosen.map((l) => {
+      const key = `${l.saleId}:${l.staffUserId}`;
+      const tip = l.tipStaffUserId === l.staffUserId && !tipShown.has(key) ? Number(l.tip) : 0;
+      tipShown.add(key);
+      const value = Number(l.value), discount = Number(l.discount), net = l.net === null ? value - discount : Number(l.net), commission = Number(l.commission);
+      for (const m of [totals, perStaff.get(l.staffUserId!) ?? (perStaff.set(l.staffUserId!, zero()).get(l.staffUserId!)!)]) {
+        m.services += Number(l.quantity); m.value += value; m.discount += discount; m.net += net; m.tips += tip; m.commission += commission;
+      }
+      return {
+        id: l.lineId, saleId: l.saleId, invoiceNo: invoiceNo(l.number), businessDate: l.businessDate, time: l.time, branchName: l.branchName,
+        service: l.service, quantity: Number(l.quantity), staffUserId: l.staffUserId, staffName: l.staffName,
+        value: cents(value), discount: cents(discount), net: cents(net), tip: cents(tip), paidBy: l.paymentTypeName,
+        commissionType: l.commissionType, commissionRate: l.commissionRate === null ? null : Number(l.commissionRate), commission: cents(commission),
+      };
+    });
+    const round = (m: Sum) => ({ services: m.services, value: cents(m.value), discount: cents(m.discount), net: cents(m.net), tips: cents(m.tips), commission: cents(m.commission) });
+    return {
+      from, to, today, branchId: q.branchId ?? null, staffId: q.staffId ?? null,
+      staffOptions: [...staffNames.entries()].map(([id, name]) => ({ id, name })).sort((x, y) => x.name.localeCompare(y.name)),
+      totals: round(totals),
+      staff: [...perStaff.entries()].map(([id, m]) => ({ id, name: staffNames.get(id)!, ...round(m) })).sort((x, y) => y.commission - x.commission),
+      rows: rows.reverse(),
+    };
+  });
+}
+
 export default async function reportRoutes(app: FastifyInstance) {
   app.get('/sales', { preHandler: [requirePermission(POS.reports)] }, async (req) => salesReport(userCtx(req), req.query));
+  app.get('/commission', { preHandler: [requirePermission(POS.reports)] }, async (req) => commissionReport(userCtx(req), req.query));
 }

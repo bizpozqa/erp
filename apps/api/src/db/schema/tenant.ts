@@ -248,6 +248,9 @@ export const catalogItems = pgTable('catalog_items', {
   durationMinutes: integer('duration_minutes'),
   /** Packages: how many days the package is valid for. */
   validityDays: integer('validity_days'),
+  /** Services: staff commission per sale, 'percent' of the net line value or a fixed 'amount' per unit. */
+  commissionType: text('commission_type'),
+  commissionValue: numeric('commission_value', { precision: 14, scale: 2 }),
   status: text('status').notNull().default('active'),
   createdAt: createdAt(),
   updatedAt: updatedAt(),

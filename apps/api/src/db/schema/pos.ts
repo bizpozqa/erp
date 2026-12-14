@@ -85,6 +85,13 @@ export const posSaleItems = pgTable('pos_sale_items', {
   lineTotal: numeric('line_total', { precision: 14, scale: 2 }).notNull(),
   staffUserId: uuid('staff_user_id'),
   staffName: text('staff_name'),
+  /** This line's share of the bill discount, and the line value after it. */
+  discountAmount: numeric('discount_amount', { precision: 14, scale: 2 }).notNull().default('0'),
+  netAmount: numeric('net_amount', { precision: 14, scale: 2 }),
+  /** Staff commission, copied from the service at the time of sale. */
+  commissionType: text('commission_type'),
+  commissionRate: numeric('commission_rate', { precision: 14, scale: 2 }),
+  commissionAmount: numeric('commission_amount', { precision: 14, scale: 2 }).notNull().default('0'),
   position: integer('position').notNull().default(0),
 }, (t) => [
   index('pos_sale_items_sale_idx').on(t.saleId),
