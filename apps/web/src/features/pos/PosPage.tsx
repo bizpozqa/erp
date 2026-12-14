@@ -220,6 +220,15 @@ function StaffModal({ target, staff, onClose, onPick }: { target: { item: Item }
   );
 }
 
+/** Quick tip amounts drawn as banknotes, each in its own colour. */
+const TIP_NOTES = [
+  { value: 10, tint: '#bbf7d0', ink: '#166534' },
+  { value: 20, tint: '#bfdbfe', ink: '#1e3a8a' },
+  { value: 30, tint: '#fde68a', ink: '#78350f' },
+  { value: 40, tint: '#fecaca', ink: '#7f1d1d' },
+  { value: 50, tint: '#ddd6fe', ink: '#4c1d95' },
+];
+
 interface PayLine { key: number; typeId: string; amount: string; reference: string }
 
 /** Works out what each payment line pays. A blank amount pays "the rest", so a one-payment bill needs no typing. */
@@ -241,7 +250,7 @@ function CheckoutModal({ cart, subtotal, catalog, fmt, onClose, onDone }: {
   const [disc, setDisc] = useState('');
   const [tipOn, setTipOn] = useState(false);
   const [tip, setTip] = useState('');
-  const [tipPct, setTipPct] = useState(0);
+  const [tipNote, setTipNote] = useState(0);
   const [tipStaff, setTipStaff] = useState('');
   const firstCash = catalog.paymentTypes.find((p) => p.method === 'cash') ?? catalog.paymentTypes[0];
   const [lines, setLines] = useState<PayLine[]>(firstCash ? [{ key: nextKey++, typeId: firstCash.id, amount: '', reference: '' }] : []);
@@ -265,7 +274,8 @@ function CheckoutModal({ cart, subtotal, catalog, fmt, onClose, onDone }: {
   const otherStaff = catalog.staff.filter((s) => !billStaff.some((b) => b.id === s.id));
 
   const update = (key: number, patch: Partial<PayLine>) => { setError(''); setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l))); };
-  const pickTipPct = (pc: number) => { setTipPct(pc); setTip(String(cents((total * pc) / 100))); };
+  const pickTipNote = (v: number) => { setTipNote(v); setTip(String(v)); };
+  const currency = fmt(0).replace(/[\d.,\s]/g, '') || '';
 
   const complete = async () => {
     setError('');
@@ -325,19 +335,23 @@ function CheckoutModal({ cart, subtotal, catalog, fmt, onClose, onDone }: {
           <div className="space-y-2.5 rounded-xl border border-amber-200 bg-amber-50 p-3">
             <div className="flex items-center justify-between">
               <span className="inline-flex items-center gap-2 font-semibold text-amber-700"><HandCoins className="h-[18px] w-[18px]" /> Tip</span>
-              <button type="button" onClick={() => { setTipOn(false); setTip(''); setTipPct(0); setTipStaff(''); }} className="text-sm font-medium text-red-700 hover:underline">Remove tip</button>
+              <button type="button" onClick={() => { setTipOn(false); setTip(''); setTipNote(0); setTipStaff(''); }} className="text-sm font-medium text-red-700 hover:underline">Remove tip</button>
             </div>
-            <div className="flex flex-wrap gap-1.5">
-              {[5, 10, 15].map((pc) => (
-                <button key={pc} type="button" onClick={() => pickTipPct(pc)} aria-pressed={tipPct === pc}
-                  className={clsx('h-9 rounded-full border px-3.5 text-sm font-semibold', tipPct === pc ? 'border-amber-500 bg-amber-500 text-white' : 'border-amber-300 bg-white text-amber-800')}>
-                  {pc}%
+            <div className="grid grid-cols-5 gap-2" role="group" aria-label="Quick tip amounts">
+              {TIP_NOTES.map((n) => (
+                <button key={n.value} type="button" onClick={() => pickTipNote(n.value)} aria-pressed={tipNote === n.value} aria-label={`Tip ${currency} ${n.value}`}
+                  style={{ color: n.ink, background: `linear-gradient(135deg, ${n.tint}, #fff 55%, ${n.tint})`, borderColor: `${n.ink}55`,
+                    boxShadow: `inset 0 0 0 3px #fff, inset 0 0 0 4px ${n.ink}33${tipNote === n.value ? `, 0 0 0 3px ${n.ink}` : ''}` }}
+                  className={clsx('relative flex h-[52px] items-center justify-center rounded-md border transition', tipNote === n.value && '-translate-y-px')}>
+                  <span className="absolute left-1.5 top-0.5 text-[8px] font-bold tracking-wide opacity-80">{currency}</span>
+                  <span className="absolute bottom-0.5 right-1.5 text-[8px] font-bold opacity-80">{n.value}</span>
+                  <span className="flex h-7 w-7 items-center justify-center rounded-full bg-white/60 text-[15px] font-extrabold">{n.value}</span>
                 </button>
               ))}
             </div>
             <div className="flex gap-2">
               <label className="flex-1 text-xs font-medium text-slate-700">Tip amount
-                <Input type="number" min="0" step="0.01" inputMode="decimal" value={tip} onChange={(e) => { setTip(e.target.value); setTipPct(0); }} placeholder="0.00" className="mt-1" />
+                <Input type="number" min="0" step="0.01" inputMode="decimal" value={tip} onChange={(e) => { setTip(e.target.value); setTipNote(0); }} placeholder="0.00" className="mt-1" />
               </label>
               <label className="flex-1 text-xs font-medium text-slate-700">Tip goes to
                 <Select value={tipStaff} onChange={(e) => setTipStaff(e.target.value)} className="mt-1">
