@@ -35,7 +35,6 @@ function placeholder(
 }
 
 export const placeholderModules: ModuleManifest[] = [
-  placeholder('pos', 'POS Billing', 'ShoppingCart', 'sales', 'Point of sale and counter billing.', 'available'),
   placeholder('inventory', 'Inventory', 'Package', 'operations', 'Stock, items and warehouses.', 'available'),
   placeholder('accounting', 'Accounting', 'Calculator', 'finance', 'Ledgers, vouchers and financial statements.', 'available', false),
   placeholder('sales', 'Sales', 'TrendingUp', 'sales', 'Quotations, orders and invoices.', 'coming_soon'),

@@ -287,3 +287,26 @@ export const paymentTypeSchema = z.object({
   description: optionalText(500),
   status: z.enum(['active', 'inactive']).default('active'),
 });
+
+// ---- POS sales -------------------------------------------------------------------------------
+
+export const posSaleSchema = z.object({
+  items: z
+    .array(z.object({
+      itemId: z.string().uuid(),
+      quantity: z.coerce.number().positive('Must be more than 0').max(100_000),
+      /** Who performs the service (required for services). */
+      staffUserId: z.string().uuid().optional().nullable(),
+    }))
+    .min(1, 'The cart is empty.')
+    .max(500),
+  discount: z
+    .object({ type: z.enum(['percent', 'amount']), value: z.coerce.number().min(0).max(100_000_000) })
+    .optional()
+    .nullable(),
+  paymentTypeId: z.string().uuid('Choose a payment type'),
+  reference: optionalText(100),
+  amountReceived: z.preprocess(blankToNull, z.coerce.number().min(0).max(100_000_000).nullable()).optional().transform((v) => v ?? null),
+  notes: optionalText(500),
+});
+export type PosSaleInput = z.input<typeof posSaleSchema>;

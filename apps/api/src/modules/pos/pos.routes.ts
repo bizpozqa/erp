@@ -1,0 +1,178 @@
+/**
+ * POS Billing (/api/pos). Sales are made in the user's active branch. Prices, discounts and
+ * totals are always worked out here from the master data, never taken from the browser.
+ */
+import { POS, posSaleSchema } from '@biz/shared';
+import { and, asc, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
+import type { FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import { isModuleEnabledForBranch } from '../../core/access';
+import { audit } from '../../core/audit';
+import type { TenantUserContext } from '../../core/context';
+import { schema, withTenant, type Tx } from '../../core/db';
+import { badRequest, forbidden, notFound } from '../../core/errors';
+import { idParam, parse } from '../../core/validate';
+import { requirePermission, userCtx } from '../../plugins/guards';
+
+const { catalogItems, categories, paymentTypes, users, posSales, posSaleItems, branches } = schema;
+
+const cents = (n: number) => Math.round(n * 100) / 100;
+export const invoiceNo = (n: number) => `INV-${String(n).padStart(6, '0')}`;
+
+async function activeBranch(tx: Tx, a: TenantUserContext) {
+  if (!a.activeBranchId) throw badRequest('Choose a branch at the top of the screen before billing.');
+  if (!(await isModuleEnabledForBranch(tx, a.tenantId, 'pos', a.activeBranchId))) throw forbidden('POS Billing is not switched on for this branch.');
+  return a.activeBranchId;
+}
+
+/** Active users who work in the branch: company-wide users plus those assigned to it. */
+function staffOfBranch(tx: Tx, a: TenantUserContext, branchId: string) {
+  return tx
+    .select({ id: users.id, fullName: users.fullName })
+    .from(users)
+    .where(and(
+      eq(users.tenantId, a.tenantId), isNull(users.deletedAt), eq(users.status, 'active'),
+      or(eq(users.isOwner, true), eq(users.allBranches, true), sql`exists (select 1 from user_branch_access x where x.user_id = "users"."id" and x.branch_id = ${branchId})`),
+    ))
+    .orderBy(asc(users.fullName));
+}
+
+export default async function posRoutes(app: FastifyInstance) {
+  /** Everything the billing screen needs in one call. */
+  app.get('/catalog', { preHandler: [requirePermission(POS.open)] }, async (req) => {
+    const a = userCtx(req);
+    return withTenant(a.tenantId, async (tx) => {
+      const branchId = await activeBranch(tx, a);
+      const items = await tx
+        .select({
+          id: catalogItems.id, kind: catalogItems.kind, code: catalogItems.code, name: catalogItems.name, price: catalogItems.price,
+          barcode: catalogItems.barcode, categoryId: catalogItems.categoryId, category: categories.name,
+        })
+        .from(catalogItems)
+        .leftJoin(categories, eq(categories.id, catalogItems.categoryId))
+        .where(and(eq(catalogItems.tenantId, a.tenantId), isNull(catalogItems.deletedAt), eq(catalogItems.status, 'active')))
+        .orderBy(asc(catalogItems.name));
+      const pay = await tx
+        .select({ id: paymentTypes.id, name: paymentTypes.name, code: paymentTypes.code, method: paymentTypes.method, requiresReference: paymentTypes.requiresReference })
+        .from(paymentTypes)
+        .where(and(eq(paymentTypes.tenantId, a.tenantId), isNull(paymentTypes.deletedAt), eq(paymentTypes.status, 'active')))
+        .orderBy(asc(paymentTypes.sortOrder), asc(paymentTypes.name));
+      const staff = await staffOfBranch(tx, a, branchId);
+      return { items, paymentTypes: pay, staff, canDiscount: a.permissions.has(POS.discount) };
+    });
+  });
+
+  app.post('/sales', { preHandler: [requirePermission(POS.open)] }, async (req, reply) => {
+    const a = userCtx(req);
+    const body = parse(posSaleSchema, req.body);
+    const sale = await withTenant(a.tenantId, async (tx) => {
+      const branchId = await activeBranch(tx, a);
+
+      const ids = [...new Set(body.items.map((i) => i.itemId))];
+      const found = await tx
+        .select()
+        .from(catalogItems)
+        .where(and(eq(catalogItems.tenantId, a.tenantId), inArray(catalogItems.id, ids), isNull(catalogItems.deletedAt), eq(catalogItems.status, 'active')));
+      const byId = new Map(found.map((f) => [f.id, f]));
+      const missing = body.items.filter((i) => !byId.has(i.itemId));
+      if (missing.length) throw badRequest('Some items in the cart are no longer for sale. Refresh and try again.');
+
+      const staffIds = [...new Set(body.items.map((i) => i.staffUserId).filter((x): x is string => !!x))];
+      const staff = staffIds.length ? (await staffOfBranch(tx, a, branchId)).filter((s) => staffIds.includes(s.id)) : [];
+      const staffById = new Map(staff.map((s) => [s.id, s.fullName]));
+
+      const lines = body.items.map((i, position) => {
+        const item = byId.get(i.itemId)!;
+        if (item.kind === 'service' && !i.staffUserId) throw badRequest(`Choose who does the service "${item.name}".`);
+        if (i.staffUserId && !staffById.has(i.staffUserId)) throw badRequest(`The staff member chosen for "${item.name}" does not work in this branch.`);
+        if (item.kind !== 'product' && !Number.isInteger(i.quantity)) throw badRequest(`${item.name}: services and packages are sold in whole numbers.`);
+        const unit = Number(item.price);
+        return {
+          tenantId: a.tenantId, itemId: item.id, kind: item.kind, code: item.code, name: item.name,
+          unitPrice: unit.toFixed(2), quantity: String(i.quantity), lineTotal: cents(unit * i.quantity).toFixed(2),
+          staffUserId: i.staffUserId ?? null, staffName: i.staffUserId ? staffById.get(i.staffUserId)! : null, position,
+        };
+      });
+      const subtotal = cents(lines.reduce((s, l) => s + Number(l.lineTotal), 0));
+
+      let discountAmount = 0;
+      const d = body.discount && body.discount.value > 0 ? body.discount : null;
+      if (d) {
+        if (!a.permissions.has(POS.discount)) throw forbidden('You are not allowed to give discounts.');
+        if (d.type === 'percent' && d.value > 100) throw badRequest('A percentage discount cannot be more than 100%.', { fields: { discount: 'Max 100%' } });
+        if (d.type === 'amount' && d.value > subtotal) throw badRequest('The discount cannot be more than the subtotal.', { fields: { discount: 'Too large' } });
+        discountAmount = cents(d.type === 'percent' ? (subtotal * d.value) / 100 : d.value);
+      }
+      const total = cents(subtotal - discountAmount);
+
+      const [pt] = await tx
+        .select()
+        .from(paymentTypes)
+        .where(and(eq(paymentTypes.tenantId, a.tenantId), eq(paymentTypes.id, body.paymentTypeId), isNull(paymentTypes.deletedAt), eq(paymentTypes.status, 'active')));
+      if (!pt) throw badRequest('Choose a payment type.', { fields: { paymentTypeId: 'Unknown payment type' } });
+      if (pt.requiresReference && !body.reference) throw badRequest(`Enter the ${pt.name} reference number.`, { fields: { reference: 'Required' } });
+      let change: number | null = null;
+      if (body.amountReceived !== null) {
+        if (body.amountReceived < total) throw badRequest('The amount received is less than the total.', { fields: { amountReceived: 'Too little' } });
+        change = cents(body.amountReceived - total);
+      }
+
+      // One running invoice number per company; the lock keeps two tills from taking the same one.
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'pos_sales:' + a.tenantId}))`);
+      const [{ next }] = await tx.select({ next: sql<number>`coalesce(max(${posSales.number}), 0) + 1` }).from(posSales).where(eq(posSales.tenantId, a.tenantId));
+
+      const [s] = await tx
+        .insert(posSales)
+        .values({
+          tenantId: a.tenantId, branchId, number: Number(next), cashierUserId: a.userId, cashierName: a.user.fullName,
+          subtotal: subtotal.toFixed(2), discountType: d?.type ?? null, discountValue: d ? d.value.toFixed(2) : null, discountAmount: discountAmount.toFixed(2),
+          total: total.toFixed(2), paymentTypeId: pt.id, paymentTypeName: pt.name, paymentReference: body.reference ?? null,
+          amountReceived: body.amountReceived === null ? null : body.amountReceived.toFixed(2), changeDue: change === null ? null : change.toFixed(2),
+          notes: body.notes ?? null,
+        })
+        .returning();
+      await tx.insert(posSaleItems).values(lines.map((l) => ({ ...l, saleId: s.id })));
+      await audit(tx, req, { action: 'pos.sale.create', entityType: 'pos_sale', entityId: s.id, summary: `Sale ${invoiceNo(s.number)} for ${total.toFixed(2)} by ${pt.name}` });
+      return s;
+    });
+    reply.status(201);
+    return getSale(a, sale.id);
+  });
+
+  const listQuery = z.object({ page: z.coerce.number().int().min(1).default(1), pageSize: z.coerce.number().int().min(1).max(100).default(20) });
+  app.get('/sales', { preHandler: [requirePermission(POS.salesView)] }, async (req) => {
+    const a = userCtx(req);
+    const q = parse(listQuery, req.query);
+    return withTenant(a.tenantId, async (tx) => {
+      const branchIds = a.allBranches ? null : a.branches.map((b) => b.id);
+      const where = and(eq(posSales.tenantId, a.tenantId), branchIds ? (branchIds.length ? inArray(posSales.branchId, branchIds) : sql`false`) : undefined);
+      const rows = await tx.select().from(posSales).where(where).orderBy(desc(posSales.number)).limit(q.pageSize).offset((q.page - 1) * q.pageSize);
+      const [{ total }] = await tx.select({ total: sql<number>`count(*)::int` }).from(posSales).where(where);
+      return { items: rows.map((r) => ({ ...r, invoiceNo: invoiceNo(r.number) })), total, page: q.page, pageSize: q.pageSize };
+    });
+  });
+
+  app.get('/sales/:id', { preHandler: [requirePermission(POS.open)] }, async (req) => {
+    const a = userCtx(req);
+    const id = idParam((req.params as any).id, 'Sale');
+    const s = await getSale(a, id);
+    // Without the sales-history permission, staff can only reopen their own receipts.
+    if (s.cashierUserId !== a.userId && !a.permissions.has(POS.salesView)) throw notFound('Sale');
+    return s;
+  });
+}
+
+async function getSale(a: TenantUserContext, id: string) {
+  return withTenant(a.tenantId, async (tx) => {
+    const branchIds = a.allBranches ? null : a.branches.map((b) => b.id);
+    const [s] = await tx
+      .select({ sale: posSales, branchName: branches.name })
+      .from(posSales)
+      .innerJoin(branches, eq(branches.id, posSales.branchId))
+      .where(and(eq(posSales.tenantId, a.tenantId), eq(posSales.id, id)));
+    if (!s || (branchIds && !branchIds.includes(s.sale.branchId))) throw notFound('Sale');
+    const items = await tx.select().from(posSaleItems).where(eq(posSaleItems.saleId, id)).orderBy(asc(posSaleItems.position));
+    return { ...s.sale, invoiceNo: invoiceNo(s.sale.number), branchName: s.branchName, items };
+  });
+}
+

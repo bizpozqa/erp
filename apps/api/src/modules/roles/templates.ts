@@ -10,7 +10,7 @@ export const ROLE_TEMPLATES: { name: string; description: string; permissions: s
   {
     name: 'Administrator',
     description: 'Full access to company administration.',
-    permissions: [...allCore, 'pos.module.view', 'inventory.module.view', 'accounting.module.view'],
+    permissions: [...allCore, 'pos.module.view', 'pos.sales.view', 'pos.sales.discount', 'inventory.module.view', 'accounting.module.view'],
   },
   {
     name: 'Manager',
@@ -25,7 +25,7 @@ export const ROLE_TEMPLATES: { name: string; description: string; permissions: s
       P.services.view, P.services.create, P.services.edit, P.services.export,
       P.packages.view, P.packages.create, P.packages.edit, P.packages.export,
       P.paymentTypes.view,
-      'pos.module.view', 'inventory.module.view', 'accounting.module.view',
+      'pos.module.view', 'pos.sales.view', 'pos.sales.discount', 'inventory.module.view', 'accounting.module.view',
     ],
   },
   {
@@ -34,7 +34,7 @@ export const ROLE_TEMPLATES: { name: string; description: string; permissions: s
     permissions: [
       P.dashboard.view, P.branches.view, P.branches.edit, P.users.view, P.users.create, P.users.edit,
       P.users.assignBranches, P.users.resetPassword, P.loginHistory.view, P.categories.view, P.products.view, P.services.view, P.packages.view, P.paymentTypes.view,
-      'pos.module.view', 'inventory.module.view',
+      'pos.module.view', 'pos.sales.view', 'pos.sales.discount', 'inventory.module.view',
     ],
   },
   {
