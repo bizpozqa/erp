@@ -17,8 +17,15 @@ export interface Column<T> {
   hideOnMobile?: boolean;
 }
 
+/** Row checkboxes. `canSelect` hides the box for rows that cannot be picked (e.g. your own account). */
+export interface Selection<T> {
+  selected: Set<string>;
+  onChange: (next: Set<string>) => void;
+  canSelect?: (row: T) => boolean;
+}
+
 export function DataTable<T>({
-  columns, rows, rowKey, loading, error, onRetry, empty, onRowClick,
+  columns: baseColumns, rows, rowKey, loading, error, onRetry, empty, onRowClick, selection,
 }: {
   columns: Column<T>[];
   rows: T[] | undefined;
@@ -28,7 +35,9 @@ export function DataTable<T>({
   onRetry?: () => void;
   empty?: ReactNode;
   onRowClick?: (row: T) => void;
+  selection?: Selection<T>;
 }) {
+  const columns = selection ? [selectColumn(rows ?? [], rowKey, selection), ...baseColumns] : baseColumns;
   if (error) return <ErrorState error={error} onRetry={onRetry} />;
   return (
     <div className="overflow-x-auto">
@@ -66,6 +75,63 @@ export function DataTable<T>({
         </tbody>
       </table>
       {!loading && rows && rows.length === 0 && (empty ?? <EmptyState title="Nothing here yet" />)}
+    </div>
+  );
+}
+
+function selectColumn<T>(rows: T[], rowKey: (r: T) => string, sel: Selection<T>): Column<T> {
+  const pickable = rows.filter((r) => !sel.canSelect || sel.canSelect(r));
+  const all = pickable.length > 0 && pickable.every((r) => sel.selected.has(rowKey(r)));
+  const some = pickable.some((r) => sel.selected.has(rowKey(r)));
+  const toggleAll = () => {
+    const next = new Set(sel.selected);
+    for (const r of pickable) (all ? next.delete(rowKey(r)) : next.add(rowKey(r)));
+    sel.onChange(next);
+  };
+  const box = 'h-4 w-4 cursor-pointer rounded border-slate-300 text-brand-600 focus:ring-brand-500';
+  return {
+    key: '__select',
+    className: 'w-10 pr-0',
+    header: (
+      <input
+        type="checkbox"
+        className={box}
+        aria-label="Select all on this page"
+        checked={all}
+        ref={(el) => {
+          if (el) el.indeterminate = some && !all;
+        }}
+        onChange={toggleAll}
+        disabled={!pickable.length}
+      />
+    ),
+    cell: (r) =>
+      !sel.canSelect || sel.canSelect(r) ? (
+        <input
+          type="checkbox"
+          className={box}
+          aria-label="Select row"
+          checked={sel.selected.has(rowKey(r))}
+          onClick={(e) => e.stopPropagation()}
+          onChange={() => {
+            const next = new Set(sel.selected);
+            const k = rowKey(r);
+            next.has(k) ? next.delete(k) : next.add(k);
+            sel.onChange(next);
+          }}
+        />
+      ) : null,
+  };
+}
+
+/** Shown above a table while rows are ticked: count, clear, and bulk actions. */
+export function SelectionBar({ count, onClear, children }: { count: number; onClear: () => void; children: ReactNode }) {
+  if (!count) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-2 border-b border-brand-100 bg-brand-50 px-4 py-2 text-sm">
+      <span className="font-medium text-brand-700">{count} selected</span>
+      <button type="button" onClick={onClear} className="rounded-md px-2 py-1 text-brand-700 hover:bg-brand-100">Clear</button>
+      <div className="ml-auto flex flex-wrap gap-2">{children}</div>
     </div>
   );
 }

@@ -1,15 +1,17 @@
 /** User management for company administrators and (scoped) branch managers. */
 import {
-  P, adminResetPasswordSchema, paginationQuery, userCreateSchema, userStatusSchema, userUpdateSchema,
+  P, USER_IMPORT_MAX_ROWS, adminResetPasswordSchema, bulkIdsSchema, bulkImportSchema, paginationQuery, userCreateSchema, userStatusSchema, userUpdateSchema,
 } from '@biz/shared';
 import { and, asc, count, desc, eq, ilike, inArray, isNull, or, sql } from 'drizzle-orm';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { currentSubscription } from '../../core/access';
 import { audit } from '../../core/audit';
 import { hashPassword } from '../../core/crypto';
-import { schema, withTenant } from '../../core/db';
-import { conflict, forbidden, limitReached } from '../../core/errors';
+import { runBulk, summarize } from '../../core/bulk';
+import type { TenantUserContext } from '../../core/context';
+import { schema, withTenant, type Tx } from '../../core/db';
+import { badRequest, conflict, forbidden, limitReached } from '../../core/errors';
 import { assertPasswordPolicy } from '../../core/password-policy';
 import { saveImage } from '../../core/uploads';
 import { idParam, parse } from '../../core/validate';
@@ -85,42 +87,7 @@ export default async function userRoutes(app: FastifyInstance) {
   app.post('/', { preHandler: [requirePermission(P.users.create)] }, async (req, reply) => {
     const a = userCtx(req);
     const body = parse(userCreateSchema, req.body);
-    if (body.roleIds.length && !a.permissions.has(P.users.assignRoles)) throw forbidden('You cannot assign roles.');
-    if ((body.branchIds.length || body.allBranches) && !a.permissions.has(P.users.assignBranches)) throw forbidden('You cannot assign branches.');
-    const created = await withTenant(a.tenantId, async (tx) => {
-      const [settings] = await tx.select().from(tenantSettings).where(eq(tenantSettings.tenantId, a.tenantId));
-      if (settings) assertPasswordPolicy(body.password, settings);
-      const sub = await currentSubscription(tx, a.tenantId);
-      if (sub) {
-        const [plan] = await tx.select().from(subscriptionPlans).where(eq(subscriptionPlans.id, sub.planId));
-        const [{ n }] = await tx.select({ n: count() }).from(users).where(and(eq(users.tenantId, a.tenantId), isNull(users.deletedAt)));
-        if (plan && n >= plan.maxUsers) throw limitReached(`Your ${plan.name} plan allows up to ${plan.maxUsers} users. Upgrade to add more.`);
-      }
-      await assertAssignableRoles(tx, a, body.roleIds);
-      await assertAssignableBranches(tx, a, body.branchIds, body.allBranches);
-      // A branch-restricted creator's new users must be in at least one of their branches.
-      if (!a.allBranches && !body.branchIds.length) throw forbidden('Assign the user to at least one of your branches.');
-      const dup = await tx.select({ id: users.id }).from(users).where(and(eq(users.tenantId, a.tenantId), isNull(users.deletedAt), or(eq(users.username, body.username), eq(users.email, body.email))));
-      if (dup.length) throw conflict('That username or email is already used in this company.');
-      const [u] = await tx
-        .insert(users)
-        .values({
-          tenantId: a.tenantId,
-          fullName: body.fullName,
-          username: body.username,
-          email: body.email,
-          phone: body.phone,
-          status: body.status,
-          allBranches: body.allBranches,
-          passwordHash: await hashPassword(body.password),
-          mustChangePassword: true,
-        })
-        .returning();
-      await setUserRoles(tx, a.tenantId, u.id, body.roleIds);
-      await setUserBranches(tx, a, u.id, body.allBranches ? [] : body.branchIds);
-      await audit(tx, req, { action: 'user.create', entityType: 'user', entityId: u.id, summary: `Created user ${u.fullName}`, after: { ...presentUser(u), roleIds: body.roleIds, branchIds: body.branchIds } });
-      return presentUser(u);
-    });
+    const created = await withTenant(a.tenantId, (tx) => createUser(tx, req, a, body));
     reply.status(201);
     return created;
   });
@@ -229,15 +196,112 @@ export default async function userRoutes(app: FastifyInstance) {
   app.delete('/:id', { preHandler: [requirePermission(P.users.delete)] }, async (req) => {
     const a = userCtx(req);
     const id = idParam((req.params as any).id, 'User');
-    return withTenant(a.tenantId, async (tx) => {
-      const target = await getScopedUser(tx, a, id);
-      if (id === a.userId) throw forbidden('You cannot delete your own account.');
-      if (target.isOwner) throw forbidden('The owner account cannot be deleted.');
-      await tx.update(users).set({ deletedAt: new Date(), status: 'inactive' }).where(eq(users.id, id));
-      await tx.update(branches).set({ managerUserId: null }).where(and(eq(branches.tenantId, a.tenantId), eq(branches.managerUserId, id)));
-      await revokeUserSessions(tx, id);
-      await audit(tx, req, { action: 'user.delete', entityType: 'user', entityId: id, summary: `Deleted user ${target.fullName}`, before: presentUser(target) });
-      return { ok: true };
-    });
+    await withTenant(a.tenantId, (tx) => deleteUser(tx, req, a, id));
+    return { ok: true };
   });
+
+  /** Deletes several users; each one is checked by the same rules as a single delete. */
+  app.post('/bulk-delete', { preHandler: [requirePermission(P.users.delete)] }, async (req) => {
+    const a = userCtx(req);
+    const { ids } = parse(bulkIdsSchema, req.body);
+    const results = await runBulk(a.tenantId, [...new Set(ids)], {}, async (tx, id) => {
+      await deleteUser(tx, req, a, id);
+      return { id };
+    });
+    return summarize(results);
+  });
+
+  /**
+   * Excel import of users. Rows carry fullName, username, email, phone, password, status,
+   * roles (role names, comma separated) and branches (branch codes, comma separated, or
+   * "all"). Every row goes through the same checks as creating one user by hand.
+   */
+  app.post('/import', { preHandler: [requirePermission(P.users.create)] }, async (req) => {
+    const a = userCtx(req);
+    const body = parse(bulkImportSchema, req.body);
+    if (body.rows.length > USER_IMPORT_MAX_ROWS) throw badRequest(`Import at most ${USER_IMPORT_MAX_ROWS} users at a time.`);
+    const lookups = await withTenant(a.tenantId, async (tx) => ({
+      roles: await tx.select({ id: roles.id, name: roles.name }).from(roles).where(and(eq(roles.tenantId, a.tenantId), isNull(roles.deletedAt))),
+      branches: await tx.select({ id: branches.id, code: branches.code, name: branches.name }).from(branches).where(and(eq(branches.tenantId, a.tenantId), isNull(branches.deletedAt))),
+    }));
+    const roleByName = new Map(lookups.roles.map((r) => [r.name.trim().toLowerCase(), r.id]));
+    const branchByKey = new Map<string, string>();
+    for (const b of lookups.branches) {
+      branchByKey.set(b.code.toLowerCase(), b.id);
+      branchByKey.set(b.name.trim().toLowerCase(), b.id);
+    }
+    const list = (v: unknown) => (v === null || v === undefined ? [] : String(v).split(/[,;\n]+/).map((x) => x.trim()).filter(Boolean));
+    const results = await runBulk(a.tenantId, body.rows, { dryRun: body.dryRun }, async (tx, row) => {
+      const roleNames = list(row.roles);
+      const unknownRoles = roleNames.filter((n) => !roleByName.has(n.toLowerCase()));
+      if (unknownRoles.length) throw badRequest(`Unknown role: ${unknownRoles.join(', ')}`);
+      const branchKeys = list(row.branches);
+      const allBranches = branchKeys.some((k) => k.toLowerCase() === 'all');
+      const unknownBranches = branchKeys.filter((k) => k.toLowerCase() !== 'all' && !branchByKey.has(k.toLowerCase()));
+      if (unknownBranches.length) throw badRequest(`Unknown branch: ${unknownBranches.join(', ')}`);
+      const input = parse(userCreateSchema, {
+        fullName: row.fullName ?? undefined,
+        username: row.username ?? undefined,
+        email: row.email ?? undefined,
+        phone: row.phone === null || row.phone === undefined ? undefined : String(row.phone),
+        password: row.password === null || row.password === undefined ? undefined : String(row.password),
+        status: typeof row.status === 'string' && row.status.trim() ? row.status.trim().toLowerCase() : undefined,
+        roleIds: roleNames.map((n) => roleByName.get(n.toLowerCase())!),
+        allBranches,
+        branchIds: allBranches ? [] : [...new Set(branchKeys.map((k) => branchByKey.get(k.toLowerCase())!))],
+      });
+      const u = await createUser(tx, req, a, input);
+      return { action: 'created', id: u.id };
+    });
+    return summarize(results, body.dryRun);
+  });
+}
+
+type CreateBody = z.output<typeof userCreateSchema>;
+
+async function createUser(tx: Tx, req: FastifyRequest, a: TenantUserContext, body: CreateBody) {
+  if (body.roleIds.length && !a.permissions.has(P.users.assignRoles)) throw forbidden('You cannot assign roles.');
+  if ((body.branchIds.length || body.allBranches) && !a.permissions.has(P.users.assignBranches)) throw forbidden('You cannot assign branches.');
+  const [settings] = await tx.select().from(tenantSettings).where(eq(tenantSettings.tenantId, a.tenantId));
+  if (settings) assertPasswordPolicy(body.password, settings);
+  const sub = await currentSubscription(tx, a.tenantId);
+  if (sub) {
+    const [plan] = await tx.select().from(subscriptionPlans).where(eq(subscriptionPlans.id, sub.planId));
+    const [{ n }] = await tx.select({ n: count() }).from(users).where(and(eq(users.tenantId, a.tenantId), isNull(users.deletedAt)));
+    if (plan && n >= plan.maxUsers) throw limitReached(`Your ${plan.name} plan allows up to ${plan.maxUsers} users. Upgrade to add more.`);
+  }
+  await assertAssignableRoles(tx, a, body.roleIds);
+  await assertAssignableBranches(tx, a, body.branchIds, body.allBranches);
+  // A branch-restricted creator's new users must be in at least one of their branches.
+  if (!a.allBranches && !body.branchIds.length) throw forbidden('Assign the user to at least one of your branches.');
+  const dup = await tx.select({ id: users.id }).from(users).where(and(eq(users.tenantId, a.tenantId), isNull(users.deletedAt), or(eq(users.username, body.username), eq(users.email, body.email))));
+  if (dup.length) throw conflict('That username or email is already used in this company.');
+  const [u] = await tx
+    .insert(users)
+    .values({
+      tenantId: a.tenantId,
+      fullName: body.fullName,
+      username: body.username,
+      email: body.email,
+      phone: body.phone,
+      status: body.status,
+      allBranches: body.allBranches,
+      passwordHash: await hashPassword(body.password),
+      mustChangePassword: true,
+    })
+    .returning();
+  await setUserRoles(tx, a.tenantId, u.id, body.roleIds);
+  await setUserBranches(tx, a, u.id, body.allBranches ? [] : body.branchIds);
+  await audit(tx, req, { action: 'user.create', entityType: 'user', entityId: u.id, summary: `Created user ${u.fullName}`, after: { ...presentUser(u), roleIds: body.roleIds, branchIds: body.branchIds } });
+  return presentUser(u);
+}
+
+async function deleteUser(tx: Tx, req: FastifyRequest, a: TenantUserContext, id: string) {
+  const target = await getScopedUser(tx, a, id);
+  if (id === a.userId) throw forbidden('You cannot delete your own account.');
+  if (target.isOwner) throw forbidden('The owner account cannot be deleted.');
+  await tx.update(users).set({ deletedAt: new Date(), status: 'inactive' }).where(eq(users.id, id));
+  await tx.update(branches).set({ managerUserId: null }).where(and(eq(branches.tenantId, a.tenantId), eq(branches.managerUserId, id)));
+  await revokeUserSessions(tx, id);
+  await audit(tx, req, { action: 'user.delete', entityType: 'user', entityId: id, summary: `Deleted user ${target.fullName}`, before: presentUser(target) });
 }

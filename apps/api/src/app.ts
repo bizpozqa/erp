@@ -28,6 +28,7 @@ import roleRoutes from './modules/roles/roles.routes';
 import settingsRoutes from './modules/settings/settings.routes';
 import subscriptionRoutes from './modules/subscription/subscription.routes';
 import supportRoutes from './modules/support/support.routes';
+import catalogRoutes from './modules/masters/catalog.routes';
 import userRoutes from './modules/users/users.routes';
 import authPlugin from './plugins/auth';
 import csrfPlugin from './plugins/csrf';
@@ -95,6 +96,9 @@ export async function buildApp(opts: BuildOptions = {}) {
   await app.register(companyRoutes, { prefix: '/api/company' });
   await app.register(branchRoutes, { prefix: '/api/branches' });
   await app.register(userRoutes, { prefix: '/api/users' });
+  await app.register(catalogRoutes, { prefix: '/api/products', kind: 'product' });
+  await app.register(catalogRoutes, { prefix: '/api/services', kind: 'service' });
+  await app.register(catalogRoutes, { prefix: '/api/packages', kind: 'package' });
   await app.register(roleRoutes, { prefix: '/api/roles' });
   await app.register(moduleRoutes, { prefix: '/api/modules' });
   await app.register(settingsRoutes, { prefix: '/api/settings' });

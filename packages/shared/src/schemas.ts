@@ -180,3 +180,67 @@ export const platformSettingsSchema = z.object({
   allowSelfSignup: z.boolean(),
   maintenanceMessage: optionalText(500),
 });
+
+// ---- Master data: products, services, packages ---------------------------------------------
+
+export const CATALOG_KINDS = ['product', 'service', 'package'] as const;
+export type CatalogKind = (typeof CATALOG_KINDS)[number];
+
+const money = z.coerce.number({ error: 'Must be a number' }).min(0, 'Cannot be negative').max(100_000_000).transform((v) => Math.round(v * 100) / 100);
+const blankToNull = (v: unknown) => (v === '' || v === undefined ? null : v);
+const optionalMoney = z.preprocess(blankToNull, money.nullable()).optional().transform((v) => v ?? null);
+const optionalInt = (max: number) =>
+  z.preprocess(blankToNull, z.coerce.number({ error: 'Must be a number' }).int('Whole number').min(0).max(max).nullable()).optional().transform((v) => v ?? null);
+
+export const packageComponentSchema = z.object({
+  /** Code of a product or service of this company. */
+  code: z.string().trim().min(1).max(32),
+  quantity: z.coerce.number().positive('Must be more than 0').max(100_000).default(1),
+});
+
+/** One product, service or package. Fields that do not apply to a kind are ignored. */
+export const catalogItemSchema = z.object({
+  code,
+  name: z.string().trim().min(2).max(200),
+  category: optionalText(100),
+  description: optionalText(2000),
+  unit: optionalText(30),
+  price: money,
+  cost: optionalMoney,
+  taxRate: z.preprocess(blankToNull, z.coerce.number({ error: 'Must be a number' }).min(0).max(100).nullable()).optional().transform((v) => v ?? 0),
+  barcode: optionalText(64),
+  durationMinutes: optionalInt(100_000),
+  validityDays: optionalInt(36_500),
+  status: z.enum(['active', 'inactive']).default('active'),
+  components: z.array(packageComponentSchema).max(200).default([]),
+});
+export type CatalogItemInput = z.input<typeof catalogItemSchema>;
+
+/** Bulk delete: up to 500 records at a time. */
+export const bulkIdsSchema = z.object({ ids: z.array(z.string().uuid()).min(1).max(500) });
+
+/** Bulk import: rows are validated one by one on the server, so they arrive untyped. */
+export const bulkImportSchema = z.object({
+  rows: z.array(z.record(z.string(), z.unknown())).min(1).max(1000),
+  /** true: check every row and report, but save nothing. */
+  dryRun: z.boolean().default(false),
+});
+export const USER_IMPORT_MAX_ROWS = 200;
+
+/**
+ * Parses "BP01:1; SV01:2" (or "BP01*1, SV01") into package components.
+ * Separators: ; , or new line. Quantity defaults to 1.
+ */
+export function parseComponents(text: string): { code: string; quantity: number }[] {
+  return text
+    .split(/[;,\n]+/)
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .map((p) => {
+      const m = p.match(/^(.+?)\s*(?:[:×*]\s*([\d.]+))?$/);
+      return { code: (m?.[1] ?? p).trim(), quantity: m?.[2] ? Number(m[2]) : 1 };
+    });
+}
+export function formatComponents(items: { code: string; quantity: number | string }[]): string {
+  return items.map((c) => `${c.code}:${Number(c.quantity)}`).join('; ');
+}

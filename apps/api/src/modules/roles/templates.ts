@@ -19,7 +19,11 @@ export const ROLE_TEMPLATES: { name: string; description: string; permissions: s
       P.dashboard.view, P.company.view, P.branches.view, P.branches.edit, P.branches.export,
       P.users.view, P.users.create, P.users.edit, P.users.assignBranches, P.users.resetPassword, P.users.export,
       P.roles.view, P.modules.view, P.settingsGeneral.view, P.settingsLocalization.view, P.subscription.view,
-      P.audit.view, P.loginHistory.view, 'pos.module.view', 'inventory.module.view', 'accounting.module.view',
+      P.audit.view, P.loginHistory.view,
+      P.products.view, P.products.create, P.products.edit, P.products.export,
+      P.services.view, P.services.create, P.services.edit, P.services.export,
+      P.packages.view, P.packages.create, P.packages.edit, P.packages.export,
+      'pos.module.view', 'inventory.module.view', 'accounting.module.view',
     ],
   },
   {
@@ -27,7 +31,8 @@ export const ROLE_TEMPLATES: { name: string; description: string; permissions: s
     description: 'Manages the branches assigned to them and their staff.',
     permissions: [
       P.dashboard.view, P.branches.view, P.branches.edit, P.users.view, P.users.create, P.users.edit,
-      P.users.assignBranches, P.users.resetPassword, P.loginHistory.view, 'pos.module.view', 'inventory.module.view',
+      P.users.assignBranches, P.users.resetPassword, P.loginHistory.view, P.products.view, P.services.view, P.packages.view,
+      'pos.module.view', 'inventory.module.view',
     ],
   },
   {
@@ -35,7 +40,7 @@ export const ROLE_TEMPLATES: { name: string; description: string; permissions: s
     description: 'Oversees staff in a branch.',
     permissions: [P.dashboard.view, P.branches.view, P.users.view, 'pos.module.view', 'inventory.module.view'],
   },
-  { name: 'Cashier', description: 'Counter billing staff.', permissions: [P.dashboard.view, 'pos.module.view'] },
+  { name: 'Cashier', description: 'Counter billing staff.', permissions: [P.dashboard.view, P.products.view, P.services.view, P.packages.view, 'pos.module.view'] },
   { name: 'Accountant', description: 'Finance and accounts staff.', permissions: [P.dashboard.view, P.company.view, P.subscription.view, 'accounting.module.view'] },
-  { name: 'Inventory Staff', description: 'Stock and warehouse staff.', permissions: [P.dashboard.view, 'inventory.module.view'] },
+  { name: 'Inventory Staff', description: 'Stock and warehouse staff.', permissions: [P.dashboard.view, P.products.view, P.products.create, P.products.edit, 'inventory.module.view'] },
 ];

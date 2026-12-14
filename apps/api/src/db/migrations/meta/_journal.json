@@ -15,6 +15,13 @@
       "when": 1795896030330,
       "tag": "0001_security",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797268543708,
+      "tag": "0002_masters",
+      "breakpoints": true
     }
   ]
 }

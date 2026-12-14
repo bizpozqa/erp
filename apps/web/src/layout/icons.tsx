@@ -1,11 +1,11 @@
 /** Maps icon names used in module manifests to lucide-react components. */
 import {
-  Activity, AppWindow, Boxes, Building2, Calculator, Circle, Contact, CreditCard, LayoutDashboard, LayoutGrid, LifeBuoy,
+  Activity, AppWindow, Boxes, Building2, Calculator, Circle, Contact, Database, CreditCard, LayoutDashboard, LayoutGrid, LifeBuoy,
   Package, Server, Settings, Shirt, ShoppingCart, Store, TrendingUp, Truck, UserCog, Users, UtensilsCrossed, Wallet, type LucideIcon,
 } from 'lucide-react';
 
 const ICONS: Record<string, LucideIcon> = {
-  Activity, AppWindow, Boxes, Building2, Calculator, Contact, CreditCard, LayoutDashboard, LayoutGrid, LifeBuoy, Package,
+  Activity, AppWindow, Boxes, Building2, Calculator, Contact, CreditCard, Database, LayoutDashboard, LayoutGrid, LifeBuoy, Package,
   Server, Settings, Shirt, ShoppingCart, Store, TrendingUp, Truck, UserCog, Users, UtensilsCrossed, Wallet,
 };
 
