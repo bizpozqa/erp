@@ -14,7 +14,7 @@ import { DayOpenScreen, useShift } from './Shift';
 import { useAuth, useTenantMe } from '../../lib/auth';
 
 type Kind = 'product' | 'service' | 'package';
-interface Item { id: string; kind: Kind; code: string; name: string; price: string; barcode: string | null; category: string | null; stock: number | null }
+interface Item { id: string; kind: Kind; code: string; name: string; price: string; barcode: string | null; category: string | null; stock: number | null; sold10: number }
 interface PayType { id: string; name: string; code: string; method: string; requiresReference: boolean }
 interface Staff { id: string; fullName: string }
 interface Catalog { items: Item[]; paymentTypes: PayType[]; staff: Staff[]; canDiscount: boolean }
