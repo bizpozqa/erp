@@ -1,3 +1,14 @@
+-- An earlier draft of this migration (catalog_items with a text "category" column, no
+-- categories table) may have been applied by a pull-request preview that shares this
+-- database. Remove that draft so the final version below applies cleanly.
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'catalog_items' AND column_name = 'category') THEN
+    DROP TABLE IF EXISTS "package_items";
+    DROP TABLE "catalog_items";
+  END IF;
+END $$;
+--> statement-breakpoint
 CREATE TABLE "catalog_items" (
 	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
 	"tenant_id" uuid NOT NULL,
