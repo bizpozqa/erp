@@ -160,18 +160,31 @@ export default async function posRoutes(app: FastifyInstance) {
     const a = userCtx(req);
     return withTenant(a.tenantId, async (tx) => {
       const branchId = await activeBranch(tx, a);
+      // How much of each item this branch sold in the last 10 days, so the best sellers come first.
+      const sold = tx
+        .select({ itemId: posSaleItems.itemId, qty: sql<string>`sum(${posSaleItems.quantity})`.as('qty') })
+        .from(posSaleItems)
+        .innerJoin(posSales, and(eq(posSales.tenantId, posSaleItems.tenantId), eq(posSales.id, posSaleItems.saleId)))
+        .where(and(
+          eq(posSales.tenantId, a.tenantId), eq(posSales.branchId, branchId), eq(posSales.status, 'completed'),
+          sql`${posSales.createdAt} > now() - interval '10 days'`,
+        ))
+        .groupBy(posSaleItems.itemId)
+        .as('sold');
       const items = await tx
         .select({
           id: catalogItems.id, kind: catalogItems.kind, code: catalogItems.code, name: catalogItems.name, price: catalogItems.price,
           barcode: catalogItems.barcode, categoryId: catalogItems.categoryId, category: categories.name,
           // Stock in this branch; null when the product's stock is not tracked.
           stock: sql<string | null>`${itemStock.quantity}`,
+          sold10: sql<string>`coalesce(${sold.qty}, 0)`,
         })
         .from(catalogItems)
         .leftJoin(categories, eq(categories.id, catalogItems.categoryId))
         .leftJoin(itemStock, and(eq(itemStock.itemId, catalogItems.id), eq(itemStock.branchId, branchId)))
+        .leftJoin(sold, eq(sold.itemId, catalogItems.id))
         .where(and(eq(catalogItems.tenantId, a.tenantId), isNull(catalogItems.deletedAt), eq(catalogItems.status, 'active')))
-        .orderBy(asc(catalogItems.name));
+        .orderBy(sql`coalesce(${sold.qty}, 0) desc`, asc(catalogItems.name));
       const pay = await tx
         .select({ id: paymentTypes.id, name: paymentTypes.name, code: paymentTypes.code, method: paymentTypes.method, requiresReference: paymentTypes.requiresReference })
         .from(paymentTypes)
@@ -179,7 +192,7 @@ export default async function posRoutes(app: FastifyInstance) {
         .orderBy(asc(paymentTypes.sortOrder), asc(paymentTypes.name));
       const staff = await staffOfBranch(tx, a, branchId);
       return {
-        items: items.map((i) => ({ ...i, stock: i.kind === 'product' && i.stock !== null ? Number(i.stock) : null })),
+        items: items.map((i) => ({ ...i, sold10: Number(i.sold10), stock: i.kind === 'product' && i.stock !== null ? Number(i.stock) : null })),
         paymentTypes: pay, staff, canDiscount: a.permissions.has(POS.discount),
       };
     });

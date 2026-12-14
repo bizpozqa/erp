@@ -169,6 +169,20 @@ describe('Stock', () => {
     await owner.post('/api/auth/switch-branch', { branchId: seed.acme.branches.DT });
   });
 
+  it('puts the items sold most in the last 10 days first', async () => {
+    const cat = (await owner.get('/api/pos/catalog')).json().items;
+    const sold = cat.map((i: any) => i.sold10);
+    expect(sold).toEqual([...sold].sort((x: number, y: number) => y - x));
+    expect(sold[0]).toBeGreaterThan(0);
+    const unsold = cat.filter((i: any) => i.sold10 === 0).map((i: any) => i.name);
+    expect(unsold).toEqual([...unsold].sort((x: string, y: string) => x.localeCompare(y)));
+    // Another branch has sold nothing yet, so it is plain A to Z.
+    await owner.post('/api/auth/switch-branch', { branchId: seed.acme.branches.MALL });
+    const mall = (await owner.get('/api/pos/catalog')).json().items;
+    await owner.post('/api/auth/switch-branch', { branchId: seed.acme.branches.DT });
+    expect(mall.every((i: any) => i.sold10 === 0)).toBe(true);
+  });
+
   it('can be set from the Excel upload', async () => {
     const r = await owner.post('/api/products/import', { updateExisting: true, rows: [{ code: 'BP02', name: 'Printer', price: 650, stock: 25 }] });
     expect(r.json().succeeded ?? r.json().ok ?? r.statusCode).toBeTruthy();
