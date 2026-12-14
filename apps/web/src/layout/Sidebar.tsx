@@ -4,7 +4,7 @@
  */
 import type { NavItem } from '@biz/shared';
 import clsx from 'clsx';
-import { ChevronDown } from 'lucide-react';
+import { ChevronDown, X } from 'lucide-react';
 import { useState } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import { Icon } from './icons';
@@ -62,9 +62,15 @@ function Leaf({ item, onNavigate, nested }: { item: NavItem; onNavigate: () => v
 export function Sidebar({ items, header, open, onClose, overlay = false }: { items: NavItem[]; header: React.ReactNode; open: boolean; onClose: () => void; overlay?: boolean }) {
   return (
     <>
-      {open && <div className={clsx('fixed inset-0 z-30 bg-slate-900/30', !overlay && 'lg:hidden')} onClick={onClose} />}
-      <aside className={clsx('fixed inset-y-0 left-0 z-40 flex w-64 flex-col border-r border-slate-200 bg-white transition-transform', !overlay && 'lg:translate-x-0', open ? 'translate-x-0 shadow-xl' : '-translate-x-full')}>
-        <div className="flex h-16 shrink-0 items-center border-b border-slate-200 px-4">{header}</div>
+      {open && <div className={clsx('fixed inset-0 z-30 bg-slate-900/60 backdrop-blur-sm', !overlay && 'lg:hidden')} onClick={onClose} />}
+      <aside className={clsx(// Phones: the menu fills the screen so nothing behind it shows through.
+        'fixed inset-y-0 left-0 z-40 flex w-full flex-col border-r border-slate-200 bg-white transition-transform sm:w-64', !overlay && 'lg:translate-x-0', open ? 'translate-x-0 shadow-xl' : '-translate-x-full')}>
+        <div className="flex h-16 shrink-0 items-center justify-between gap-2 border-b border-slate-200 px-4">
+          {header}
+          <button type="button" onClick={onClose} aria-label="Close menu" className={clsx('rounded-lg p-2 text-slate-500 hover:bg-slate-100', !overlay && 'lg:hidden')}>
+            <X className="h-5 w-5" />
+          </button>
+        </div>
         <nav className="flex-1 overflow-y-auto px-3 py-4" aria-label="Main">
           <ul className="space-y-0.5">
             {items.map((item) =>
