@@ -187,3 +187,37 @@ describe('Excel import', () => {
     expect(r.succeeded).toBe(0);
   });
 });
+
+describe('payment types', () => {
+  it('every company starts with Cash, Card and Fawran', async () => {
+    const list = (await owner.get('/api/payment-types')).json().items;
+    expect(list.map((p: any) => p.code)).toEqual(['CASH', 'CARD', 'FAWRAN']);
+    expect(list[2].method).toBe('bank_transfer');
+    expect(list[2].requiresReference).toBe(true);
+  });
+
+  it('adds, edits, rejects duplicates and bulk deletes', async () => {
+    const r = await owner.post('/api/payment-types', { name: 'Apple Pay', code: 'APPLEPAY', method: 'wallet', sortOrder: 4 });
+    expect(r.statusCode).toBe(201);
+    expect((await owner.post('/api/payment-types', { name: 'cash', code: 'CASH2' })).statusCode).toBe(409);
+    expect((await owner.put(`/api/payment-types/${r.json().id}`, { name: 'Apple Pay', code: 'APPLEPAY', method: 'wallet', requiresReference: true })).json().requiresReference).toBe(true);
+    const del = (await owner.post('/api/payment-types/bulk-delete', { ids: [r.json().id] })).json();
+    expect(del.succeeded).toBe(1);
+  });
+
+  it('imports from Excel rows with friendly values', async () => {
+    const r = (await owner.post('/api/payment-types/import', { rows: [
+      { name: 'Cheque', code: 'CHQ', method: 'Cheque', requiresReference: 'Yes' },
+      { name: 'Bad', code: 'BAD', method: 'Bitcoin' },
+    ] })).json();
+    expect(r.results.map((x: any) => x.ok)).toEqual([true, false]);
+  });
+
+  it('is separate per company and needs permission', async () => {
+    const globex = api(app, await login(app, 'GLOBEX', 'globex.owner'));
+    expect((await globex.get('/api/payment-types')).json().total).toBe(3);
+    const cashier = api(app, await login(app, 'ACME', 'acme.cashier.mall'));
+    expect((await cashier.get('/api/payment-types')).statusCode).toBe(200);
+    expect((await cashier.post('/api/payment-types', { name: 'X', code: 'XX' })).statusCode).toBe(403);
+  });
+});

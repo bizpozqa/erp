@@ -3,7 +3,7 @@
  * settings, subscription, plan modules, role templates, a main branch and the owner account.
  * Used by "Create New Company" and by the demo seed.
  */
-import { ALL_PERMISSION_KEYS } from '@biz/shared';
+import { ALL_PERMISSION_KEYS, DEFAULT_PAYMENT_TYPES } from '@biz/shared';
 import { eq } from 'drizzle-orm';
 import { hashPassword } from '../../core/crypto';
 import { schema, type Tx } from '../../core/db';
@@ -59,6 +59,7 @@ export async function provisionTenant(tx: Tx, input: ProvisionInput) {
   }
 
   const roleIds: Record<string, string> = {};
+  await tx.insert(schema.paymentTypes).values(DEFAULT_PAYMENT_TYPES.map((p) => ({ ...p, tenantId: tenant.id })));
   for (const t of ROLE_TEMPLATES) {
     const [r] = await tx.insert(schema.roles).values({ tenantId: tenant.id, name: t.name, description: t.description, isTemplate: true }).returning();
     roleIds[t.name] = r.id;

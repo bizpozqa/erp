@@ -273,3 +273,25 @@ export const packageItems = pgTable('package_items', {
   foreignKey({ columns: [t.tenantId, t.packageId], foreignColumns: [catalogItems.tenantId, catalogItems.id], name: 'package_items_package_fk' }).onDelete('cascade'),
   foreignKey({ columns: [t.tenantId, t.itemId], foreignColumns: [catalogItems.tenantId, catalogItems.id], name: 'package_items_item_fk' }).onDelete('cascade'),
 ]);
+
+/** How customers pay: cash, card, Fawran, … Picked from this list when taking payments. */
+export const paymentTypes = pgTable('payment_types', {
+  id: id(),
+  tenantId: uuid('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
+  name: text('name').notNull(),
+  code: text('code').notNull(),
+  /** 'cash' | 'card' | 'bank_transfer' | 'wallet' | 'cheque' | 'other' */
+  method: text('method').notNull().default('other'),
+  /** Ask for a reference (card slip, transfer number) when this type is used. */
+  requiresReference: boolean('requires_reference').notNull().default(false),
+  sortOrder: integer('sort_order').notNull().default(0),
+  description: text('description'),
+  status: text('status').notNull().default('active'),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+  deletedAt: deletedAt(),
+}, (t) => [
+  unique('payment_types_tenant_id_uq').on(t.tenantId, t.id),
+  uniqueIndex('payment_types_tenant_code_uq').on(t.tenantId, sql`lower(${t.code})`).where(sql`${t.deletedAt} is null`),
+  uniqueIndex('payment_types_tenant_name_uq').on(t.tenantId, sql`lower(${t.name})`).where(sql`${t.deletedAt} is null`),
+]);

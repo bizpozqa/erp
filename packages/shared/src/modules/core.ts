@@ -38,6 +38,7 @@ export const coreModule: ModuleManifest = {
     ...resourcePermissions('core', 'products', 'Products', ['view', 'create', 'edit', 'delete', 'export']),
     ...resourcePermissions('core', 'services', 'Services', ['view', 'create', 'edit', 'delete', 'export']),
     ...resourcePermissions('core', 'packages', 'Packages', ['view', 'create', 'edit', 'delete', 'export']),
+    ...resourcePermissions('core', 'payment_types', 'Payment types', ['view', 'create', 'edit', 'delete', 'export']),
   ],
   navigation: [
     { key: 'dashboard', label: 'Dashboard', path: '/', icon: 'LayoutDashboard', permission: P.dashboard.view },
@@ -68,6 +69,7 @@ export const coreModule: ModuleManifest = {
         { key: 'master-products', label: 'Products', path: '/masters/products', permission: P.products.view },
         { key: 'master-services', label: 'Services', path: '/masters/services', permission: P.services.view },
         { key: 'master-packages', label: 'Packages', path: '/masters/packages', permission: P.packages.view },
+        { key: 'master-payment-types', label: 'Payment Types', path: '/masters/payment-types', permission: P.paymentTypes.view },
         { key: 'master-users', label: 'Users', path: '/masters/users', permission: P.users.view },
       ],
     },

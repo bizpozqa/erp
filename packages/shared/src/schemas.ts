@@ -254,3 +254,36 @@ export function parseComponents(text: string): { code: string; quantity: number 
 export function formatComponents(items: { code: string; quantity: number | string }[]): string {
   return items.map((c) => `${c.code}:${Number(c.quantity)}`).join('; ');
 }
+
+// ---- Payment types ---------------------------------------------------------------------------
+
+export const PAYMENT_METHODS = ['cash', 'card', 'bank_transfer', 'wallet', 'cheque', 'other'] as const;
+export const PAYMENT_METHOD_LABELS: Record<(typeof PAYMENT_METHODS)[number], string> = {
+  cash: 'Cash', card: 'Card', bank_transfer: 'Bank transfer', wallet: 'Mobile wallet', cheque: 'Cheque', other: 'Other',
+};
+/** Default payment types every new company starts with. */
+export const DEFAULT_PAYMENT_TYPES = [
+  { name: 'Cash', code: 'CASH', method: 'cash', requiresReference: false, sortOrder: 1, description: null },
+  { name: 'Card', code: 'CARD', method: 'card', requiresReference: false, sortOrder: 2, description: 'Debit or credit card' },
+  { name: 'Fawran', code: 'FAWRAN', method: 'bank_transfer', requiresReference: true, sortOrder: 3, description: 'Instant bank transfer (QCB Fawran)' },
+] as const;
+
+const yesNo = z.preprocess((v) => {
+  if (typeof v === 'string') {
+    const t = v.trim().toLowerCase();
+    if (['yes', 'y', 'true', '1'].includes(t)) return true;
+    if (['no', 'n', 'false', '0', ''].includes(t)) return false;
+  }
+  if (v === undefined || v === null) return false;
+  return v;
+}, z.boolean({ error: 'Use Yes or No' }));
+
+export const paymentTypeSchema = z.object({
+  name: z.string().trim().min(2).max(100),
+  code,
+  method: z.enum(PAYMENT_METHODS).default('other'),
+  requiresReference: yesNo.optional().transform((v) => v ?? false),
+  sortOrder: z.preprocess(blankToNull, z.coerce.number({ error: 'Must be a number' }).int().min(0).max(9999).nullable()).optional().transform((v) => v ?? 0),
+  description: optionalText(500),
+  status: z.enum(['active', 'inactive']).default('active'),
+});

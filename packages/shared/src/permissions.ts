@@ -113,6 +113,13 @@ export const P = {
   products: masterPerms('products'),
   services: masterPerms('services'),
   packages: masterPerms('packages'),
+  paymentTypes: {
+    view: 'core.payment_types.view',
+    create: 'core.payment_types.create',
+    edit: 'core.payment_types.edit',
+    delete: 'core.payment_types.delete',
+    export: 'core.payment_types.export',
+  },
 } as const;
 
 /** Master data (categories, products, services, packages): same five actions each. */
