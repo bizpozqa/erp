@@ -2,7 +2,7 @@
  * Routes. Every page is wrapped in <Guard perm=...> so a user who types a URL they may not
  * open sees an access-denied page. (The API enforces the same rules independently.)
  */
-import { P, PLATFORM_PERMISSIONS as PP } from '@biz/shared';
+import { P, PLATFORM_PERMISSIONS as PP, POS } from '@biz/shared';
 import type { ReactNode } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { Forbidden, Spinner } from './components/ui';
@@ -21,6 +21,7 @@ import { ModuleConfigPage } from './features/modules/ModuleConfigPage';
 import { ModuleOverviewPage } from './features/modules/ModuleOverviewPage';
 import { ModulePlaceholderPage } from './features/modules/ModulePlaceholderPage';
 import { PosPage } from './features/pos/PosPage';
+import { ReportsPage } from './features/reports/ReportsPage';
 import { PlatformAuditPage } from './features/platform/PlatformAuditPage';
 import { PlatformDashboardPage } from './features/platform/PlatformDashboardPage';
 import { GlobalUsersPage } from './features/platform/GlobalUsersPage';
@@ -127,6 +128,10 @@ export function App() {
         <Route path="modules/configuration" element={<Guard perm={P.modules.configure}><ModuleConfigPage /></Guard>} />
         <Route path="apps/pos" element={<PosPage />} />
         <Route path="apps/:key" element={<ModulePlaceholderPage />} />
+        <Route path="reports" element={<Navigate to="/reports/sales" replace />} />
+        <Route path="reports/sales" element={<Guard perm={POS.reports}><ReportsPage tab="sales" /></Guard>} />
+        <Route path="reports/staff" element={<Guard perm={POS.reports}><ReportsPage tab="staff" /></Guard>} />
+        <Route path="reports/analysis" element={<Guard perm={POS.reports}><ReportsPage tab="analysis" /></Guard>} />
         <Route path="settings/general" element={<Guard perm={P.settingsGeneral.view}><GeneralSettingsPage /></Guard>} />
         <Route path="settings/localization" element={<Guard perm={P.settingsLocalization.view}><LocalizationSettingsPage /></Guard>} />
         <Route path="settings/security" element={<Guard perm={P.settingsSecurity.view}><SecuritySettingsPage /></Guard>} />

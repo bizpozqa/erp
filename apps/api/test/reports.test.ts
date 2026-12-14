@@ -1,0 +1,112 @@
+/** Reports menu: sales by business day, staff wise sales and sales analysis, limited to the user's branches. */
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { pool } from '../src/core/db';
+import { api, freshDb, login, makeApp, type Seed } from './helpers';
+
+let app: Awaited<ReturnType<typeof makeApp>>;
+let seed: Seed;
+let owner: ReturnType<typeof api>;
+const ids: Record<string, string> = {};
+const pay: Record<string, string> = {};
+
+beforeAll(async () => {
+  seed = await freshDb();
+  app = await makeApp();
+  owner = api(app, await login(app, 'ACME', 'acme.owner'));
+  for (const [path, body] of [
+    ['/api/products', { code: 'BP01', name: 'POS terminal', price: 2450 }],
+    ['/api/products', { code: 'BP02', name: 'Printer', price: 650 }],
+    ['/api/services', { code: 'SV01', name: 'Installation', price: 250 }],
+    ['/api/packages', { code: 'PK01', name: 'Starter', price: 3000, components: [{ code: 'BP01', quantity: 1 }] }],
+  ] as const) ids[body.code] = (await owner.post(path, body)).json().id;
+  for (const p of (await owner.get('/api/payment-types')).json().items) pay[p.code] = p.id;
+
+  // Downtown: owner sells 2 printers + installation, 50 off, 20 tip, card 1000 + cash 600 (80 change).
+  await owner.post('/api/auth/switch-branch', { branchId: seed.acme.branches.DT });
+  await owner.post('/api/pos/shift/open');
+  const a = await owner.post('/api/pos/sales', {
+    items: [{ itemId: ids.BP02, quantity: 2 }, { itemId: ids.SV01, quantity: 1, staffUserId: seed.acme.users.bmDowntown }],
+    discount: { type: 'amount', value: 50 },
+    tip: { amount: 20, staffUserId: seed.acme.users.bmDowntown },
+    payments: [{ paymentTypeId: pay.CARD, amount: 1000 }, { paymentTypeId: pay.CASH, amount: 600 }],
+  });
+  expect(a.statusCode, a.body).toBe(201);
+
+  // Mall: the mall cashier sells a package by Fawran.
+  const mia = api(app, await login(app, 'ACME', 'acme.cashier.mall'));
+  await mia.post('/api/pos/shift/open');
+  const b = await mia.post('/api/pos/sales', {
+    items: [{ itemId: ids.PK01, quantity: 1, staffUserId: seed.acme.users.cashierMall }],
+    payments: [{ paymentTypeId: pay.FAWRAN, amount: 3000, reference: 'FW-1' }],
+  });
+  expect(b.statusCode, b.body).toBe(201);
+});
+
+afterAll(async () => {
+  await app.close();
+  await pool.end();
+});
+
+describe('Sales report', () => {
+  it('totals every branch for today by default', async () => {
+    const r = (await owner.get('/api/pos/reports/sales')).json();
+    expect(r.from).toBe(r.today);
+    expect(r.totals).toMatchObject({ bills: 2, gross: 4550, discount: 50, net: 4500, tips: 20, collected: 4520, averageBill: 2250 });
+    expect(r.totals.payments).toEqual({ [pay.CARD]: 1000, [pay.CASH]: 520, [pay.FAWRAN]: 3000 });
+    expect(r.paymentTypes.map((p: any) => p.name)).toEqual(['Cash', 'Card', 'Fawran']);
+    expect(r.days).toHaveLength(1);
+    expect(r.days[0]).toMatchObject({ date: r.today, bills: 2, net: 4500 });
+    expect(r.bills.map((b: any) => b.paidBy)).toEqual(['Fawran', 'Card + Cash']);
+  });
+
+  it('filters by branch and by date', async () => {
+    const dt = (await owner.get(`/api/pos/reports/sales?branchId=${seed.acme.branches.DT}`)).json();
+    expect(dt.totals.bills).toBe(1);
+    expect(dt.totals.net).toBe(1500);
+    const past = (await owner.get('/api/pos/reports/sales?from=2020-01-01&to=2020-01-31')).json();
+    expect(past.totals.bills).toBe(0);
+    expect((await owner.get('/api/pos/reports/sales?from=2026-02-01&to=2026-01-01')).statusCode).toBe(400);
+  });
+});
+
+describe('Staff wise sales', () => {
+  it('credits services, packages and tips to the staff on each line', async () => {
+    const r = (await owner.get('/api/pos/reports/sales')).json();
+    const dana = r.staff.find((s: any) => s.name === 'Dana Downtown');
+    expect(dana).toMatchObject({ services: 1, packages: 0, bills: 1, amount: 250, tips: 20 });
+    const mia = r.staff.find((s: any) => s.name === 'Mia Cashier');
+    expect(mia).toMatchObject({ packages: 1, amount: 3000, tips: 0 });
+    expect(r.cashiers.map((c: any) => [c.name, c.bills, c.net, c.days])).toEqual([['Mia Cashier', 1, 3000, 1], ['Alice Owner', 1, 1500, 1]]);
+  });
+});
+
+describe('Sales analysis', () => {
+  it('breaks sales down by type, item and hour', async () => {
+    const r = (await owner.get('/api/pos/reports/sales')).json();
+    expect(Object.fromEntries(r.byType.map((t: any) => [t.kind, t.amount]))).toEqual({ service: 250, product: 1300, package: 3000 });
+    expect(r.topItems[0]).toMatchObject({ name: 'Starter', kind: 'package', quantity: 1, amount: 3000 });
+    expect(r.topItems[1]).toMatchObject({ name: 'Printer', quantity: 2, amount: 1300 });
+    expect(r.byHour.reduce((n: number, h: any) => n + h.bills, 0)).toBe(2);
+    expect(r.byCategory.length).toBeGreaterThan(0);
+  });
+});
+
+describe('Access', () => {
+  it('limits branch managers to their branches and hides reports from cashiers', async () => {
+    const max = api(app, await login(app, 'ACME', 'acme.bm.mall'));
+    const r = (await max.get('/api/pos/reports/sales')).json();
+    expect(r.totals.bills).toBe(1);
+    expect(r.totals.net).toBe(3000);
+    expect((await max.get(`/api/pos/reports/sales?branchId=${seed.acme.branches.DT}`)).statusCode).toBe(400);
+
+    const cashier = api(app, await login(app, 'ACME', 'acme.cashier'));
+    expect((await cashier.get('/api/pos/reports/sales')).statusCode).toBe(403);
+  });
+
+  it('shows the Reports menu to those who may see it', async () => {
+    const menu = (s: any) => s.me.navigation.find((n: any) => n.key === 'reports');
+    const o = menu(await login(app, 'ACME', 'acme.owner'));
+    expect(o.children.map((c: any) => c.label)).toEqual(['Sales Report', 'Staff wise Sales Report', 'Sales Analysis']);
+    expect(menu(await login(app, 'ACME', 'acme.cashier'))).toBeUndefined();
+  });
+});
