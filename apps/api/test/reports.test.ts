@@ -91,6 +91,25 @@ describe('Sales analysis', () => {
   });
 });
 
+describe('Phone sales analysis', () => {
+  it('totals sales after discount, by day, hour and staff', async () => {
+    const r = (await owner.get('/api/pos/reports/analysis')).json();
+    expect(r.totals).toMatchObject({ sales: 4500, bills: 2, averageBill: 2250 });
+    expect(r.byHour).toHaveLength(24);
+    expect(r.byHour.reduce((n: number, h: any) => n + h.amount, 0)).toBe(4500);
+    expect(r.byDay).toEqual([{ date: r.today, amount: 4500 }]);
+    expect(r.topItems[0]).toMatchObject({ name: 'Starter', amount: 3000 });
+    expect(r.staffOptions.map((s: any) => s.name)).toEqual(expect.arrayContaining(['Dana Downtown', 'Mia Cashier']));
+    const dana = (await owner.get(`/api/pos/reports/analysis?staffId=${seed.acme.users.bmDowntown}`)).json();
+    expect(dana.totals.bills).toBe(1);
+    expect(dana.totals.sales).toBeGreaterThan(0);
+    expect(dana.totals.sales).toBeLessThan(250); // installation after its share of the 50 discount
+    const week = (await owner.get(`/api/pos/reports/analysis?from=2026-01-01&to=2026-01-07`)).json();
+    expect(week.byDay).toHaveLength(7);
+    expect(week.totals.sales).toBe(0);
+  });
+});
+
 describe('Access', () => {
   it('limits branch managers to their branches and hides reports from cashiers', async () => {
     const max = api(app, await login(app, 'ACME', 'acme.bm.mall'));
