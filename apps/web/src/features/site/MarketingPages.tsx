@@ -166,7 +166,10 @@ export function PricingPage() {
   const [annual, setAnnual] = useState(false);
   const plans = useQuery({ queryKey: ['public-plans'], queryFn: () => api.get<{ items: PublicPlan[] }>('/api/public/plans') });
   const items = plans.data?.items ?? [];
-  const popular = items.length >= 3 ? items[1].id : null;
+  // Highlight the Business plan when there is one; otherwise the middle paid plan.
+  const paid = items.filter((p) => Number(p.monthlyPrice) > 0);
+  const popular = (items.find((p) => p.code === 'BUSINESS') ?? (paid.length >= 3 ? paid[1] : null))?.id ?? null;
+  const cols = items.length >= 4 ? 'sm:grid-cols-2 lg:grid-cols-4 max-w-6xl' : items.length === 3 ? 'lg:grid-cols-3 max-w-5xl' : 'sm:grid-cols-2 max-w-5xl';
 
   return (
     <SiteLayout>
@@ -183,7 +186,7 @@ export function PricingPage() {
         ) : !items.length ? (
           <p className="py-16 text-center text-slate-500">Plans are being updated. <Link to="/contact" className="text-brand-600 hover:underline">Contact us</Link> for a quote.</p>
         ) : (
-          <div className={`mt-10 grid gap-6 ${items.length >= 3 ? 'lg:grid-cols-3' : 'sm:grid-cols-2'} mx-auto max-w-5xl`}>
+          <div className={`mx-auto mt-10 grid gap-6 ${cols}`}>
             {items.map((p) => (
               <div key={p.id} className={`relative flex flex-col rounded-2xl border bg-white p-6 ${p.id === popular ? 'border-brand-600 shadow-lg ring-1 ring-brand-600' : 'border-slate-200'}`}>
                 {p.id === popular && <span className="absolute -top-3 left-6 rounded-full bg-brand-600 px-3 py-0.5 text-xs font-semibold text-white">Most popular</span>}
@@ -195,7 +198,7 @@ export function PricingPage() {
                   <span className="text-sm text-slate-500"> / {annual ? 'year' : 'month'}</span>
                 </p>
                 <ul className="mt-6 flex-1 space-y-2 text-sm text-slate-700">
-                  <Li>{p.trialDays > 0 ? `${p.trialDays}-day free trial` : 'Start right away'}</Li>
+                  <Li>{Number(p.monthlyPrice) === 0 ? `Free for ${p.trialDays} days` : p.trialDays > 0 ? `${p.trialDays}-day free trial` : 'Start right away'}</Li>
                   <Li>Up to {p.maxBranches} {p.maxBranches === 1 ? 'branch' : 'branches'}</Li>
                   <Li>Up to {p.maxUsers} users</Li>
                   {p.modules.map((m) => <Li key={m}>{m}</Li>)}
