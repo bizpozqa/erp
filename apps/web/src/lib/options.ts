@@ -1,4 +1,4 @@
-export const CURRENCIES = ['USD', 'EUR', 'GBP', 'INR', 'AED', 'SAR', 'LKR', 'PKR', 'BDT', 'NPR', 'SGD', 'MYR', 'AUD', 'CAD', 'ZAR', 'KES', 'NGN', 'JPY', 'CNY'];
+export const CURRENCIES = ['QAR', 'USD', 'EUR', 'GBP', 'INR', 'AED', 'SAR', 'KWD', 'BHD', 'OMR', 'LKR', 'PKR', 'BDT', 'NPR', 'SGD', 'MYR', 'AUD', 'CAD', 'ZAR', 'KES', 'NGN', 'JPY', 'CNY'];
 
 function zones(): string[] {
   try {
@@ -7,6 +7,6 @@ function zones(): string[] {
   } catch {
     /* fall through */
   }
-  return ['UTC', 'America/New_York', 'Europe/London', 'Asia/Kolkata', 'Asia/Dubai', 'Asia/Colombo', 'Asia/Singapore', 'Australia/Sydney'];
+  return ['UTC', 'America/New_York', 'Europe/London', 'Asia/Kolkata', 'Asia/Qatar', 'Asia/Dubai', 'Asia/Colombo', 'Asia/Singapore', 'Australia/Sydney'];
 }
 export const TIMEZONES = zones();
