@@ -7,6 +7,7 @@ import { InstallPrompt, registerServiceWorker } from './components/InstallPrompt
 import { Toaster } from './components/ui';
 import { ApiError } from './lib/api';
 import { AuthProvider } from './lib/auth';
+import { PUBLIC_SITE } from './lib/site';
 import './index.css';
 
 const queryClient = new QueryClient({
@@ -25,6 +26,8 @@ queryClient.getQueryCache().subscribe((event) => {
     queryClient.invalidateQueries({ queryKey: ['me'] });
   }
 });
+
+if (PUBLIC_SITE) document.title = 'PrintMyBill: billing and POS for your business';
 
 registerServiceWorker();
 

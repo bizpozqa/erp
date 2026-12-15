@@ -96,7 +96,7 @@ export async function buildApp(opts: BuildOptions = {}) {
     return reply.status(503).send({ ok: false, phase: startup.phase, attempt: startup.attempt, lastError: startup.lastError, startedAt: startup.startedAt });
   });
   await app.register(authRoutes, { prefix: '/api/auth' });
-  await app.register(publicRoutes, { prefix: '/api/public' });
+  if (config.PUBLIC_SITE) await app.register(publicRoutes, { prefix: '/api/public' });
   await app.register(profileRoutes, { prefix: '/api/profile' });
   await app.register(dashboardRoutes, { prefix: '/api/dashboard' });
   await app.register(companyRoutes, { prefix: '/api/company' });

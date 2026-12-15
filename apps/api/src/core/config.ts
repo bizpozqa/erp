@@ -12,6 +12,8 @@ const schema = z.object({
   COOKIE_SECURE: z.string().default('false').transform((v) => v === 'true'),
   STORAGE_DIR: z.string().default('./storage'),
   WEB_DIST_DIR: z.string().optional(),
+  /** Turns on the public website API (sign up, contact form, plans). On for printmybill.com only. */
+  PUBLIC_SITE: z.string().default('false').transform((v) => v === 'true'),
   // Outgoing email (SMTP). Without SMTP_HOST, emails are only written to the server log.
   SMTP_HOST: z.string().optional(),
   SMTP_PORT: z.coerce.number().default(465),

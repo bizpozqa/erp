@@ -234,11 +234,21 @@ export default async function authRoutes(app: FastifyInstance) {
   app.post('/forgot-password', loginLimit, async (req) => {
     const body = parse(forgotPasswordSchema, req.body);
     const expiresAt = new Date(Date.now() + RESET_MINUTES * 60_000);
-    // One email per matching account. Without a company code, every company account with this
-    // email (and a platform account, if any) gets a link, so owners who forgot their code can reset.
+    // One email per matching account. On the public site (PUBLIC_SITE), leaving the company code
+    // empty sends a link for every company account with this email, so owners who forgot their
+    // code can reset. Otherwise an empty code means platform staff only, as before.
     const links: { to: string; token: string; companyCode: string | null }[] = [];
 
     await withSystem(async (tx) => {
+      if (!body.companyCode && !config.PUBLIC_SITE) {
+        const [pu] = await tx.select().from(platformUsers).where(and(eq(platformUsers.email, body.email), eq(platformUsers.status, 'active')));
+        if (pu) {
+          const token = randomToken(32);
+          await tx.insert(passwordResetTokens).values({ actorType: 'platform', platformUserId: pu.id, tokenHash: sha256(token), expiresAt });
+          links.push({ to: pu.email, token, companyCode: null });
+        }
+        return;
+      }
       const where = and(
         eq(users.email, body.email), isNull(users.deletedAt), eq(users.status, 'active'), isNull(tenants.deletedAt),
         body.companyCode ? sql`lower(${tenants.code}) = ${body.companyCode.toLowerCase()}` : undefined,
