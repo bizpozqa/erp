@@ -166,9 +166,9 @@ export function PricingPage() {
   const [annual, setAnnual] = useState(false);
   const plans = useQuery({ queryKey: ['public-plans'], queryFn: () => api.get<{ items: PublicPlan[] }>('/api/public/plans') });
   const items = plans.data?.items ?? [];
-  // Highlight the Business plan when there is one; otherwise the middle paid plan.
+  // Highlight the Trial plan (then Business) when there is one; otherwise the middle paid plan.
   const paid = items.filter((p) => Number(p.monthlyPrice) > 0);
-  const popular = (items.find((p) => p.code === 'BUSINESS') ?? (paid.length >= 3 ? paid[1] : null))?.id ?? null;
+  const popular = (items.find((p) => p.code === 'TRIAL') ?? items.find((p) => p.code === 'BUSINESS') ?? (paid.length >= 3 ? paid[1] : null))?.id ?? null;
   const cols = items.length >= 4 ? 'sm:grid-cols-2 lg:grid-cols-4 max-w-6xl' : items.length === 3 ? 'lg:grid-cols-3 max-w-5xl' : 'sm:grid-cols-2 max-w-5xl';
 
   return (
