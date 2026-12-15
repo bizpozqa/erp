@@ -58,7 +58,7 @@ export function SiteLayout({ children }: { children: ReactNode }) {
             ) : (
               <>
                 <Link to="/login" className="rounded-lg px-3 py-2 text-sm font-medium text-slate-700 hover:text-slate-900">Sign in</Link>
-                <Link to="/signup" className="btn-primary">Sign up</Link>
+                <Link to="/signup" className="btn-primary">Start for FREE</Link>
               </>
             )}
           </div>
@@ -76,7 +76,7 @@ export function SiteLayout({ children }: { children: ReactNode }) {
             {!me && (
               <div className="flex gap-2">
                 <Link to="/login" className="btn-secondary flex-1">Sign in</Link>
-                <Link to="/signup" className="btn-primary flex-1">Sign up</Link>
+                <Link to="/signup" className="btn-primary flex-1">Start for FREE</Link>
               </div>
             )}
           </div>
