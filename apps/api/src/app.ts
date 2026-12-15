@@ -23,6 +23,7 @@ import dashboardRoutes from './modules/dashboard/dashboard.routes';
 import moduleRoutes from './modules/modules/modules.routes';
 import notificationRoutes from './modules/notifications/notifications.routes';
 import platformRoutes from './modules/platform';
+import publicRoutes from './modules/public/public.routes';
 import profileRoutes from './modules/profile/profile.routes';
 import roleRoutes from './modules/roles/roles.routes';
 import settingsRoutes from './modules/settings/settings.routes';
@@ -95,6 +96,7 @@ export async function buildApp(opts: BuildOptions = {}) {
     return reply.status(503).send({ ok: false, phase: startup.phase, attempt: startup.attempt, lastError: startup.lastError, startedAt: startup.startedAt });
   });
   await app.register(authRoutes, { prefix: '/api/auth' });
+  if (config.PUBLIC_SITE) await app.register(publicRoutes, { prefix: '/api/public' });
   await app.register(profileRoutes, { prefix: '/api/profile' });
   await app.register(dashboardRoutes, { prefix: '/api/dashboard' });
   await app.register(companyRoutes, { prefix: '/api/company' });

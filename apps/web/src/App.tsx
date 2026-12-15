@@ -20,6 +20,8 @@ import { MasterDataPage } from './features/masters/MasterDataPage';
 import { ModuleConfigPage } from './features/modules/ModuleConfigPage';
 import { ModuleOverviewPage } from './features/modules/ModuleOverviewPage';
 import { ModulePlaceholderPage } from './features/modules/ModulePlaceholderPage';
+import { ContactPage, FeaturesPage, HomePage, PricingPage } from './features/site/MarketingPages';
+import { SignupPage, VerifyEmailPage } from './features/site/SignupPages';
 import { PosPage } from './features/pos/PosPage';
 import { ReportsPage } from './features/reports/ReportsPage';
 import { PlatformAuditPage } from './features/platform/PlatformAuditPage';
@@ -46,6 +48,7 @@ import { UsersPage } from './features/users/UsersPage';
 import { AppShell } from './layout/AppShell';
 import { PlatformShell } from './layout/PlatformShell';
 import { useAuth } from './lib/auth';
+import { PUBLIC_SITE } from './lib/site';
 
 function Guard({ perm, children }: { perm?: string; children: ReactNode }) {
   const { can } = useAuth();
@@ -57,7 +60,8 @@ function RequireTenant() {
   const { me, loading } = useAuth();
   const loc = useLocation();
   if (loading) return <Spinner />;
-  if (!me) return <Navigate to="/login" replace state={{ from: loc.pathname }} />;
+  // On printmybill.com, visitors who are not signed in see the public website's home page at "/".
+  if (!me) return PUBLIC_SITE && loc.pathname === '/' ? <HomePage /> : <Navigate to="/login" replace state={{ from: loc.pathname }} />;
   if (me.kind !== 'user') return <Navigate to="/admin" replace />;
   if (me.user.mustChangePassword && loc.pathname !== '/change-password') return <Navigate to="/change-password" replace />;
   return <AppShell />;
@@ -93,6 +97,16 @@ export function App() {
       <Route path="/login" element={<PublicOnly><LoginPage /></PublicOnly>} />
       <Route path="/forgot-password" element={<PublicOnly><ForgotPasswordPage /></PublicOnly>} />
       <Route path="/reset-password" element={<ResetPasswordPage />} />
+      {PUBLIC_SITE && (
+        <>
+          <Route path="/features" element={<FeaturesPage />} />
+          <Route path="/pricing" element={<PricingPage />} />
+          <Route path="/contact" element={<ContactPage />} />
+          <Route path="/signup" element={<PublicOnly><SignupPage /></PublicOnly>} />
+          <Route path="/verify-email" element={<VerifyEmailPage />} />
+          <Route path="/singup" element={<Navigate to="/signup" replace />} />
+        </>
+      )}
       <Route path="/admin/login" element={<PublicOnly platform><PlatformLoginPage /></PublicOnly>} />
 
       <Route path="/admin" element={<RequirePlatform />}>

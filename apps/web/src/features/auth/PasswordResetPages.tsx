@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Alert, Button, Field, Input } from '../../components/ui';
 import { api } from '../../lib/api';
 import { useForm } from '../../lib/form';
+import { PUBLIC_SITE } from '../../lib/site';
 import { AuthLayout } from './AuthLayout';
 
 export function ForgotPasswordPage() {
@@ -18,7 +19,11 @@ export function ForgotPasswordPage() {
         <Alert tone="success">{sent}</Alert>
       ) : (
         <form onSubmit={onSubmit} className="space-y-4" noValidate>
-          <Field label="Company code" help="Leave empty if you are platform staff." error={f.errors.companyCode}>
+          <Field
+            label={PUBLIC_SITE ? 'Company code (optional)' : 'Company code'}
+            help={PUBLIC_SITE ? "Leave empty if you don't remember it. We'll email a link for every account with this email." : 'Leave empty if you are platform staff.'}
+            error={f.errors.companyCode}
+          >
             <Input {...f.bind('companyCode')} />
           </Field>
           <Field label="Email" error={f.errors.email}>
