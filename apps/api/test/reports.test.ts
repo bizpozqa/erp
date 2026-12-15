@@ -162,6 +162,9 @@ describe('Shift report', () => {
     const mia = open.shifts.find((x: any) => x.cashierName === 'Mia Cashier');
     expect(mia).toMatchObject({ status: 'open', bills: 1, invoiceValue: 3000, commission: 0, branchName: 'Mall Outlet' });
     expect(mia.opened).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2} (AM|PM)$/);
+    // Phone dashboard: open shifts by business day
+    expect((await owner.get(`/api/pos/reports/shifts?status=open&from=${mia.businessDate}&to=${mia.businessDate}`)).json().shifts.some((x: any) => x.id === mia.id)).toBe(true);
+    expect((await owner.get('/api/pos/reports/shifts?status=open&from=2020-01-01&to=2020-01-02')).json().shifts).toHaveLength(0);
     expect((await owner.get('/api/pos/reports/shifts?status=closed')).json().shifts).toHaveLength(0);
 
     const cashier = api(app, await login(app, 'ACME', 'acme.cashier.mall'));

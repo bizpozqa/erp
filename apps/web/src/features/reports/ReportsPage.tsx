@@ -30,11 +30,11 @@ interface Report {
   byHour: { hour: number; bills: number; net: number }[];
 }
 
-interface ShiftRow {
+export interface ShiftRow {
   id: string; userId: string; cashierName: string; branchName: string; businessDate: string; status: 'open' | 'closed';
   opened: string; closed: string | null; bills: number; invoiceValue: number; commission: number;
 }
-interface ShiftReport {
+export interface ShiftReport {
   status: 'open' | 'closed'; cashiers: { id: string; name: string }[];
   totals: { shifts: number; bills: number; invoiceValue: number; commission: number }; shifts: ShiftRow[];
 }
@@ -61,14 +61,14 @@ const TABS: { key: Tab; label: string; hint: string }[] = [
 // ---- dates ------------------------------------------------------------------------------------
 
 /** Today's date (YYYY-MM-DD) in the company's time zone. */
-function todayIn(tz: string) {
+export function todayIn(tz: string) {
   try {
     return new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(new Date());
   } catch {
     return new Intl.DateTimeFormat('en-CA').format(new Date());
   }
 }
-const shift = (d: string, days: number) => {
+export const shift = (d: string, days: number) => {
   const x = new Date(`${d}T00:00:00Z`);
   x.setUTCDate(x.getUTCDate() + days);
   return x.toISOString().slice(0, 10);
@@ -610,9 +610,9 @@ function Line({ label, value, bold }: { label: string; value: string; bold?: boo
 // ---- shifts -----------------------------------------------------------------------------------
 
 /** "2026-12-14 07:05 PM" (branch time) shown as "Mon, Dec 14 · 07:05 PM". */
-const fmtStamp = (v: string | null) => (v ? `${fmtDay(v.slice(0, 10))} · ${v.slice(11)}` : '—');
+export const fmtStamp = (v: string | null) => (v ? `${fmtDay(v.slice(0, 10))} · ${v.slice(11)}` : '—');
 
-function ShiftStatus({ status }: { status: 'open' | 'closed' }) {
+export function ShiftStatus({ status }: { status: 'open' | 'closed' }) {
   return status === 'open'
     ? <span className="inline-flex items-center gap-1.5 rounded-full bg-green-50 px-2 py-0.5 text-xs font-semibold text-green-700"><span className="h-1.5 w-1.5 rounded-full bg-green-500" />Shift open</span>
     : <span className="inline-flex rounded-full bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-600">Closed</span>;
