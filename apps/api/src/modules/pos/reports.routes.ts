@@ -273,7 +273,7 @@ const shiftQuery = z.object({
 
 /**
  * Cashier shifts (Day Open to Close) with the invoice value billed and the staff commission
- * earned in each. Open shifts: all of them. Closed shifts: by business day (default today),
+ * earned in each. Open shifts: all of them (or by business day when dates are given). Closed shifts: by business day (default today),
  * branch and cashier.
  */
 export async function shiftReport(a: TenantUserContext, input: unknown) {
@@ -289,10 +289,16 @@ export async function shiftReport(a: TenantUserContext, input: unknown) {
     const branchIds = q.branchId ? [q.branchId] : allowed;
     const branchFilter = branchIds ? (branchIds.length ? inArray(posShifts.branchId, branchIds) : sql`false`) : undefined;
     const tz = sql`coalesce(${branches.timezone}, ${tenants.timezone}, 'UTC')`;
+    // Only cashiers: users whose role needs a shift (never the owner). Hides shifts others opened before shifts became cashier-only.
+    const cashierOnly = sql`exists (select 1 from user_roles ur join role_permissions rp on rp.role_id = ur.role_id
+      where ur.user_id = ${posShifts.userId} and rp.permission_key = ${POS.shift})
+      and not exists (select 1 from users u where u.id = ${posShifts.userId} and u.is_owner)`;
 
+    // Open shifts: all of them, or only those opened on the given business days when dates are passed.
     const where = q.status === 'open'
-      ? and(eq(posShifts.tenantId, a.tenantId), isNull(posShifts.closedAt), branchFilter)
-      : and(eq(posShifts.tenantId, a.tenantId), sql`${posShifts.closedAt} is not null`, between(posShifts.businessDate, from, to), branchFilter,
+      ? and(eq(posShifts.tenantId, a.tenantId), isNull(posShifts.closedAt), branchFilter, cashierOnly,
+        q.from || q.to ? between(posShifts.businessDate, from, to) : undefined)
+      : and(eq(posShifts.tenantId, a.tenantId), sql`${posShifts.closedAt} is not null`, between(posShifts.businessDate, from, to), branchFilter, cashierOnly,
         q.userId ? eq(posShifts.userId, q.userId) : undefined);
 
     const rows = await tx
@@ -313,7 +319,7 @@ export async function shiftReport(a: TenantUserContext, input: unknown) {
 
     // Cashiers to pick from: everyone who has had a shift in the branches this user can see.
     const cashiers = await tx.selectDistinct({ id: posShifts.userId, name: posShifts.userName }).from(posShifts)
-      .where(and(eq(posShifts.tenantId, a.tenantId), branchFilter)).orderBy(asc(posShifts.userName));
+      .where(and(eq(posShifts.tenantId, a.tenantId), branchFilter, cashierOnly)).orderBy(asc(posShifts.userName));
 
     const shifts = rows.map((r) => ({
       ...r, status: r.closedAt ? 'closed' : 'open', invoiceValue: cents(Number(r.invoiceValue)), commission: cents(Number(r.commission)),

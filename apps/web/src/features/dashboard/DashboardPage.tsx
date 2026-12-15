@@ -1,14 +1,36 @@
 /** Company dashboard: placeholder widgets backed by real counts for the user's scope. */
 import { useQuery } from '@tanstack/react-query';
 import { Boxes, Building2, CreditCard, Users } from 'lucide-react';
+import { POS } from '@biz/shared';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Card, EmptyState, ErrorState, PageHeader, Skeleton, StatCard, StatusBadge } from '../../components/ui';
 import { api } from '../../lib/api';
-import { useTenantMe } from '../../lib/auth';
+import { useAuth, useTenantMe } from '../../lib/auth';
 import { fmtDateTime } from '../../lib/format';
 import { BarChart } from './BarChart';
+import { ShiftsDashboard } from './ShiftsDashboard';
 
+const PHONE = '(max-width: 767px)';
+function usePhone() {
+  const [phone, setPhone] = useState(() => window.matchMedia(PHONE).matches);
+  useEffect(() => {
+    const m = window.matchMedia(PHONE);
+    const on = () => setPhone(m.matches);
+    m.addEventListener('change', on);
+    return () => m.removeEventListener('change', on);
+  }, []);
+  return phone;
+}
+
+/** On a phone, owners and managers (anyone who sees POS reports) get the cashier shifts view. */
 export function DashboardPage() {
+  const { can } = useAuth();
+  const phone = usePhone();
+  return phone && can(POS.reports) ? <ShiftsDashboard /> : <CompanyDashboard />;
+}
+
+function CompanyDashboard() {
   const me = useTenantMe();
   const { data, isLoading, error, refetch } = useQuery({ queryKey: ['dashboard', me.activeBranchId], queryFn: () => api.get('/api/dashboard') });
   if (error) return <ErrorState error={error} onRetry={refetch} />;
