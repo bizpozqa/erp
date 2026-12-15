@@ -10,7 +10,7 @@ export function TenantCreatePage() {
   const qc = useQueryClient();
   const plans = useQuery({ queryKey: ['platform', 'plans'], queryFn: () => api.get('/api/platform/plans') });
   const f = useForm({
-    name: '', code: '', contactPerson: '', phone: '', email: '', address: '', country: '', currency: 'USD', timezone: 'UTC', notes: '',
+    name: '', code: '', contactPerson: '', phone: '', email: '', address: '', country: '', currency: 'QAR', timezone: 'Asia/Qatar', notes: '',
     planId: '', subscriptionStatus: 'trial', billingCycle: 'monthly', ownerFullName: '', ownerUsername: '', ownerEmail: '', ownerPassword: '',
   });
   const e = (k: string) => f.errors[k] ?? f.errors[`owner.${k.replace('owner', '').replace(/^./, (c) => c.toLowerCase())}`];
