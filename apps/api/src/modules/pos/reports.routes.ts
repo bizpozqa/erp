@@ -266,6 +266,78 @@ export async function commissionReport(a: TenantUserContext, input: unknown) {
   });
 }
 
+/**
+ * Sales analysis for the phone dashboard. Works on sale lines so it can be narrowed to one staff
+ * member: a line's sale is its value after its share of the bill discount (tips not included).
+ * Gives the total, bills, commission, sales per business day and per hour (12 AM to 11 PM,
+ * branch time) and the top items.
+ */
+export async function analysisReport(a: TenantUserContext, input: unknown) {
+  const q = parse(commissionQuery, input);
+  return withTenant(a.tenantId, async (tx) => {
+    const [{ today }] = await tx.select({ today: sql<string>`(now() at time zone ${tenants.timezone})::date::text` })
+      .from(tenants).where(eq(tenants.id, a.tenantId));
+    const from = q.from ?? q.to ?? today;
+    const to = q.to ?? q.from ?? today;
+    if (from > to) throw badRequest('The start date is after the end date.');
+    const allowed = a.allBranches ? null : a.branches.map((b) => b.id);
+    if (q.branchId && allowed && !allowed.includes(q.branchId)) throw badRequest('You do not have access to that branch.');
+    const branchIds = q.branchId ? [q.branchId] : allowed;
+    const branchFilter = branchIds ? (branchIds.length ? inArray(posSales.branchId, branchIds) : sql`false`) : undefined;
+
+    const lines = await tx
+      .select({
+        saleId: posSales.id, businessDate: posSales.businessDate,
+        hour: sql<number>`extract(hour from ${posSales.createdAt} at time zone coalesce(${branches.timezone}, ${tenants.timezone}, 'UTC'))::int`,
+        itemId: posSaleItems.itemId, kind: posSaleItems.kind, name: posSaleItems.name, quantity: posSaleItems.quantity,
+        net: sql<string>`coalesce(${posSaleItems.netAmount}, ${posSaleItems.lineTotal} - ${posSaleItems.discountAmount})`,
+        commission: posSaleItems.commissionAmount,
+      })
+      .from(posSaleItems)
+      .innerJoin(posSales, eq(posSales.id, posSaleItems.saleId))
+      .innerJoin(branches, eq(branches.id, posSales.branchId))
+      .innerJoin(tenants, eq(tenants.id, posSales.tenantId))
+      .where(and(
+        eq(posSales.tenantId, a.tenantId), eq(posSales.status, 'completed'), between(posSales.businessDate, from, to), branchFilter,
+        q.staffId ? eq(posSaleItems.staffUserId, q.staffId) : undefined,
+      ));
+
+    // Staff to pick from: everyone who has been chosen on a sale line in these branches.
+    const staffOptions = await tx.selectDistinct({ id: posSaleItems.staffUserId, name: posSaleItems.staffName })
+      .from(posSaleItems).innerJoin(posSales, eq(posSales.id, posSaleItems.saleId))
+      .where(and(eq(posSales.tenantId, a.tenantId), branchFilter, sql`${posSaleItems.staffUserId} is not null`));
+
+    const bills = new Set<string>();
+    let total = 0, commission = 0;
+    const days = new Map<string, number>();
+    const hours = Array.from({ length: 24 }, () => 0);
+    const items = new Map<string, { name: string; kind: string; quantity: number; amount: number }>();
+    for (const l of lines) {
+      const net = Number(l.net);
+      bills.add(l.saleId); total += net; commission += Number(l.commission);
+      days.set(l.businessDate!, (days.get(l.businessDate!) ?? 0) + net);
+      hours[l.hour] += net;
+      const key = `${l.kind}:${l.itemId}`;
+      const it = items.get(key) ?? { name: l.name, kind: l.kind, quantity: 0, amount: 0 };
+      it.quantity += Number(l.quantity); it.amount += net; items.set(key, it);
+    }
+    // Every day in the range, oldest first, so days without sales show too.
+    const byDay: { date: string; amount: number }[] = [];
+    for (let d = from; d <= to && byDay.length < 92; ) {
+      byDay.push({ date: d, amount: cents(days.get(d) ?? 0) });
+      const x = new Date(`${d}T00:00:00Z`); x.setUTCDate(x.getUTCDate() + 1); d = x.toISOString().slice(0, 10);
+    }
+    return {
+      from, to, today, branchId: q.branchId ?? null, staffId: q.staffId ?? null,
+      staffOptions: [...new Map(staffOptions.map((s) => [s.id!, { id: s.id!, name: s.name ?? 'Staff' }])).values()].sort((x, y) => x.name.localeCompare(y.name)),
+      totals: { sales: cents(total), bills: bills.size, averageBill: bills.size ? cents(total / bills.size) : 0, commission: cents(commission) },
+      byDay,
+      byHour: hours.map((amount, hour) => ({ hour, amount: cents(amount) })),
+      topItems: [...items.values()].sort((x, y) => y.amount - x.amount).slice(0, 5).map((i) => ({ ...i, amount: cents(i.amount) })),
+    };
+  });
+}
+
 const shiftQuery = z.object({
   status: z.enum(['open', 'closed']).default('open'),
   from: day.optional(), to: day.optional(), branchId: z.uuid().optional(), userId: z.uuid().optional(),
@@ -340,4 +412,5 @@ export default async function reportRoutes(app: FastifyInstance) {
   app.get('/shifts', { preHandler: [requirePermission(POS.reports)] }, async (req) => shiftReport(userCtx(req), req.query));
   app.get('/sales', { preHandler: [requirePermission(POS.reports)] }, async (req) => salesReport(userCtx(req), req.query));
   app.get('/commission', { preHandler: [requirePermission(POS.reports)] }, async (req) => commissionReport(userCtx(req), req.query));
+  app.get('/analysis', { preHandler: [requirePermission(POS.reports)] }, async (req) => analysisReport(userCtx(req), req.query));
 }
