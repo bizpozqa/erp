@@ -348,3 +348,21 @@ export const posSaleSchema = z.object({
   notes: optionalText(500),
 });
 export type PosSaleInput = z.input<typeof posSaleSchema>;
+
+// ---------------------------------------------------------------- public website (sign up, contact)
+export const signupSchema = z.object({
+  businessName: z.string().trim().min(2, 'Enter your business name').max(150),
+  fullName: z.string().trim().min(2, 'Enter your name').max(150),
+  email: z.string().trim().toLowerCase().email('Enter a valid email'),
+  phone: optionalText(40),
+});
+export const signupCompleteSchema = z.object({
+  token: z.string().min(20).max(200),
+  password: passwordSchema,
+});
+export const contactSchema = z.object({
+  name: z.string().trim().min(2, 'Enter your name').max(150),
+  email: z.string().trim().toLowerCase().email('Enter a valid email'),
+  phone: optionalText(40),
+  message: z.string().trim().min(5, 'Enter a message').max(5000),
+});

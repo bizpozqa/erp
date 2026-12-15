@@ -233,36 +233,36 @@ export default async function authRoutes(app: FastifyInstance) {
   // Always answers the same way, so it never reveals whether an account exists.
   app.post('/forgot-password', loginLimit, async (req) => {
     const body = parse(forgotPasswordSchema, req.body);
-    const token = randomToken(32);
     const expiresAt = new Date(Date.now() + RESET_MINUTES * 60_000);
-    let to: string | null = null;
+    // One email per matching account. Without a company code, every company account with this
+    // email (and a platform account, if any) gets a link, so owners who forgot their code can reset.
+    const links: { to: string; token: string; companyCode: string | null }[] = [];
 
-    if (body.companyCode) {
-      const tenant = await withSystem(async (tx) => {
-        const [t] = await tx.select().from(tenants).where(and(sql`lower(${tenants.code}) = ${body.companyCode!.toLowerCase()}`, isNull(tenants.deletedAt)));
-        return t;
-      });
-      if (tenant) {
-        await withTenant(tenant.id, async (tx) => {
-          const [user] = await tx.select().from(users).where(and(eq(users.email, body.email), isNull(users.deletedAt), eq(users.status, 'active')));
-          if (!user) return;
-          await tx.insert(passwordResetTokens).values({ actorType: 'user', userId: user.id, tenantId: tenant.id, tokenHash: sha256(token), expiresAt });
-          to = user.email;
-        });
+    await withSystem(async (tx) => {
+      const where = and(
+        eq(users.email, body.email), isNull(users.deletedAt), eq(users.status, 'active'), isNull(tenants.deletedAt),
+        body.companyCode ? sql`lower(${tenants.code}) = ${body.companyCode.toLowerCase()}` : undefined,
+      );
+      const matches = await tx.select({ user: users, code: tenants.code }).from(users).innerJoin(tenants, eq(tenants.id, users.tenantId)).where(where).limit(10);
+      for (const m of matches) {
+        const token = randomToken(32);
+        await tx.insert(passwordResetTokens).values({ actorType: 'user', userId: m.user.id, tenantId: m.user.tenantId, tokenHash: sha256(token), expiresAt });
+        links.push({ to: m.user.email!, token, companyCode: m.code });
       }
-    } else {
-      await withSystem(async (tx) => {
+      if (!body.companyCode) {
         const [pu] = await tx.select().from(platformUsers).where(and(eq(platformUsers.email, body.email), eq(platformUsers.status, 'active')));
-        if (!pu) return;
-        await tx.insert(passwordResetTokens).values({ actorType: 'platform', platformUserId: pu.id, tokenHash: sha256(token), expiresAt });
-        to = pu.email;
-      });
-    }
-    if (to) {
+        if (pu) {
+          const token = randomToken(32);
+          await tx.insert(passwordResetTokens).values({ actorType: 'platform', platformUserId: pu.id, tokenHash: sha256(token), expiresAt });
+          links.push({ to: pu.email, token, companyCode: null });
+        }
+      }
+    });
+    for (const l of links) {
       await sendMail({
-        to,
+        to: l.to,
         subject: 'Reset your password',
-        text: `Use this link within ${RESET_MINUTES} minutes to set a new password:\n${config.APP_URL}/reset-password?token=${token}\n\nIf you did not ask for this, ignore this email.`,
+        text: `${l.companyCode ? `Company code: ${l.companyCode}\n\n` : ''}Use this link within ${RESET_MINUTES} minutes to set a new password:\n${config.APP_URL}/reset-password?token=${l.token}\n\nIf you did not ask for this, ignore this email.`,
       });
     }
     return { ok: true, message: 'If that account exists, a reset link has been sent to its email address.' };

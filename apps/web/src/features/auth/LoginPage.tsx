@@ -16,7 +16,7 @@ export function LoginPage() {
     await qc.invalidateQueries({ queryKey: ['me'] });
   });
   return (
-    <AuthLayout title="Sign in" subtitle="Use your company code and your username or email." footer={<Link to="/admin/login" className="hover:text-slate-700">Platform administrator sign in</Link>}>
+    <AuthLayout title="Sign in" subtitle="Use your company code and your username or email." footer={<>New here? <Link to="/signup" className="font-medium text-brand-600 hover:underline">Create an account</Link><span className="mx-2">·</span><Link to="/" className="hover:text-slate-700">Home</Link><span className="mx-2">·</span><Link to="/admin/login" className="hover:text-slate-700">Admin</Link></>}>
       <form onSubmit={onSubmit} className="space-y-4" noValidate>
         <Field label="Company code" error={f.errors.companyCode}>
           <Input {...f.bind('companyCode')} autoComplete="organization" placeholder="e.g. ACME" autoCapitalize="characters" required />

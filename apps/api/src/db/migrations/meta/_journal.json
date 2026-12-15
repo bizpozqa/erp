@@ -78,6 +78,13 @@
       "when": 1797280428289,
       "tag": "0010_cashier_shifts_only",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797366585417,
+      "tag": "0011_public_site",
+      "breakpoints": true
     }
   ]
 }

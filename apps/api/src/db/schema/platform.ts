@@ -87,3 +87,30 @@ export const systemLogs = pgTable('system_logs', {
   tenantId: uuid('tenant_id'),
   createdAt: createdAt(),
 }, (t) => [index('system_logs_level_time_idx').on(t.level, t.createdAt)]);
+
+/** Self-service sign ups from the public website, waiting for the email link to be clicked. */
+export const signupRequests = pgTable('signup_requests', {
+  id: id(),
+  email: text('email').notNull(),
+  businessName: text('business_name').notNull(),
+  fullName: text('full_name').notNull(),
+  phone: text('phone'),
+  tokenHash: text('token_hash').notNull(),
+  expiresAt: ts('expires_at').notNull(),
+  usedAt: ts('used_at'),
+  /** The company created when the sign up was completed. */
+  tenantId: uuid('tenant_id'),
+  ip: text('ip'),
+  createdAt: createdAt(),
+}, (t) => [uniqueIndex('signup_requests_hash_uq').on(t.tokenHash), index('signup_requests_email_idx').on(t.email)]);
+
+/** Messages sent from the public website's Contact us form. */
+export const contactMessages = pgTable('contact_messages', {
+  id: id(),
+  name: text('name').notNull(),
+  email: text('email').notNull(),
+  phone: text('phone'),
+  message: text('message').notNull(),
+  ip: text('ip'),
+  createdAt: createdAt(),
+});

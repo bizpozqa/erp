@@ -18,7 +18,7 @@ export function ForgotPasswordPage() {
         <Alert tone="success">{sent}</Alert>
       ) : (
         <form onSubmit={onSubmit} className="space-y-4" noValidate>
-          <Field label="Company code" help="Leave empty if you are platform staff." error={f.errors.companyCode}>
+          <Field label="Company code (optional)" help="Leave empty if you don't remember it. We'll email a link for every account with this email." error={f.errors.companyCode}>
             <Input {...f.bind('companyCode')} />
           </Field>
           <Field label="Email" error={f.errors.email}>
