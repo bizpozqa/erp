@@ -194,6 +194,8 @@ export default async function posRoutes(app: FastifyInstance) {
       return {
         items: items.map((i) => ({ ...i, sold10: Number(i.sold10), stock: i.kind === 'product' && i.stock !== null ? Number(i.stock) : null })),
         paymentTypes: pay, staff, canDiscount: a.permissions.has(POS.discount),
+        // Cashiers (users who work in shifts) do the services they bill, so the till skips the staff picker for them.
+        defaultStaffId: needsShift(a) && staff.some((s) => s.id === a.userId) ? a.userId : null,
       };
     });
   });

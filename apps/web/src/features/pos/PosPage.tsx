@@ -18,7 +18,7 @@ type Kind = 'product' | 'service' | 'package';
 interface Item { id: string; kind: Kind; code: string; name: string; price: string; barcode: string | null; category: string | null; stock: number | null; sold10: number }
 interface PayType { id: string; name: string; code: string; method: string; requiresReference: boolean }
 interface Staff { id: string; fullName: string }
-interface Catalog { items: Item[]; paymentTypes: PayType[]; staff: Staff[]; canDiscount: boolean }
+interface Catalog { items: Item[]; paymentTypes: PayType[]; staff: Staff[]; canDiscount: boolean; defaultStaffId: string | null }
 interface Line { key: number; item: Item; qty: number; staff: Staff | null }
 interface Customer { id: string; name: string; mobile: string }
 interface Sale {
@@ -75,7 +75,9 @@ export function PosPage() {
       const same = c.find((l) => l.item.id === item.id && (l.staff?.id ?? null) === (staff?.id ?? null));
       return same ? c.map((l) => (l === same ? { ...l, qty: l.qty + 1 } : l)) : [...c, { key: nextKey++, item, qty: 1, staff }];
     });
-  const tap = (item: Item) => (item.kind === 'product' ? add(item, null) : setAskStaff({ item }));
+  // Cashiers do the services they bill: those go to them straight away ("change" on the line picks someone else).
+  const myStaff = q.data?.staff.find((st) => st.id === q.data?.defaultStaffId) ?? null;
+  const tap = (item: Item) => (item.kind === 'product' ? add(item, null) : myStaff ? add(item, myStaff) : setAskStaff({ item }));
   // How many of each item are already in the cart, so the tiles show what is left.
   const inCart = new Map<string, number>();
   for (const l of cart) inCart.set(l.item.id, (inCart.get(l.item.id) ?? 0) + l.qty);

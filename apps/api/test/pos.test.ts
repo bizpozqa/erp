@@ -125,13 +125,18 @@ describe('POS sale', () => {
     expect([shared.tipAmount, shared.tipStaffName, shared.changeDue]).toEqual(['10.00', null, '0.00']);
   });
 
-  it('a cashier can sell but not give discounts or see other people’s sales', async () => {
+  it('a cashier can sell and give a bill discount, but not see other people’s sales', async () => {
     const cashier = api(app, await login(app, 'ACME', 'acme.cashier'));
     expect((await cashier.post('/api/pos/shift/open')).statusCode).toBe(201);
     const ok = await cashier.post('/api/pos/sales', { items: [{ itemId: ids.BP02, quantity: 1 }], payments: [{ paymentTypeId: pay.CARD, amount: 650 }] });
     expect(ok.statusCode).toBe(201);
     expect((await cashier.get(`/api/pos/sales/${ok.json().id}`)).statusCode).toBe(200);
-    expect((await cashier.post('/api/pos/sales', { items: [{ itemId: ids.BP02, quantity: 1 }], payments: [{ paymentTypeId: pay.CARD, amount: 645 }], discount: { type: 'amount', value: 5 } })).statusCode).toBe(403);
+    expect((await cashier.post('/api/pos/sales', { items: [{ itemId: ids.BP02, quantity: 1 }], payments: [{ paymentTypeId: pay.CARD, amount: 645 }], discount: { type: 'amount', value: 5 } })).statusCode).toBe(201);
+    // A cashier's services go to the cashier without asking.
+    const cat = (await cashier.get('/api/pos/catalog')).json();
+    expect(cat.canDiscount).toBe(true);
+    expect(cat.defaultStaffId).toBe(seed.acme.users.cashier);
+    expect((await owner.get('/api/pos/catalog')).json().defaultStaffId).toBe(null);
     expect((await cashier.get('/api/pos/sales')).statusCode).toBe(403);
   });
 
@@ -193,16 +198,17 @@ describe('Stock', () => {
 describe('Close day report', () => {
   it('shows the cashier their own sales, payments and top items, then closes the day', async () => {
     const cashier = api(app, await login(app, 'ACME', 'acme.cashier'));
-    // cashier already opened a day above and sold 1 x BP02 by card (650)
+    // cashier already opened a day above and sold 1 x BP02 by card (650) and 1 x BP02 by card with 5 off (645)
     await cashier.post('/api/pos/sales', {
       items: [{ itemId: ids.BP02, quantity: 2 }, { itemId: ids.SV01, quantity: 1, staffUserId: seed.acme.users.cashier }],
       payments: [{ paymentTypeId: pay.CARD, amount: 1000 }, { paymentTypeId: pay.CASH, amount: 600 }], // 1550 due, 50 change
+      discount: null,
     });
     const rep = (await cashier.get('/api/pos/shift/report')).json();
-    expect(rep.bills).toBe(2);
-    expect(rep.sales).toBe(2200);
-    expect(Object.fromEntries(rep.payments.map((p: any) => [p.name, p.amount]))).toEqual({ Cash: 550, Card: 1650, Fawran: 0 });
-    expect(rep.topProduct).toMatchObject({ name: 'Printer', quantity: 3 });
+    expect(rep.bills).toBe(3);
+    expect(rep.sales).toBe(2845);
+    expect(Object.fromEntries(rep.payments.map((p: any) => [p.name, p.amount]))).toEqual({ Cash: 550, Card: 2295, Fawran: 0 });
+    expect(rep.topProduct).toMatchObject({ name: 'Printer', quantity: 4 });
     expect(rep.topService).toMatchObject({ name: 'Installation', quantity: 1 });
     expect(rep.topPackage).toBe(null);
     // the owner's sales are not in the cashier's report
@@ -210,7 +216,7 @@ describe('Close day report', () => {
 
     const closed = await cashier.post('/api/pos/shift/close');
     expect(closed.statusCode).toBe(200);
-    expect(closed.json().bills).toBe(2);
+    expect(closed.json().bills).toBe(3);
     expect((await cashier.get('/api/pos/shift')).json().shift).toBe(null);
     expect((await cashier.post('/api/pos/sales', { items: [{ itemId: ids.BP02, quantity: 1 }], payments: [{ paymentTypeId: pay.CARD, amount: 650 }] })).statusCode).toBe(400);
     // A new day starts with an empty report
