@@ -317,7 +317,20 @@ export const paymentTypeSchema = z.object({
 
 // ---- POS sales -------------------------------------------------------------------------------
 
+/** Keeps the digits of a mobile number (and a leading +), so spaces and dashes never make a second customer. */
+export const normalizeMobile = (v: string) => {
+  const t = v.trim();
+  return (t.startsWith('+') ? '+' : '') + t.replace(/\D/g, '');
+};
+export const posCustomerSchema = z.object({
+  name: z.string().trim().min(2, 'Enter the customer name').max(150),
+  mobile: z.string().transform(normalizeMobile).pipe(z.string().regex(/^\+?\d{6,15}$/, 'Enter a valid mobile number')),
+});
+export type PosCustomerInput = z.input<typeof posCustomerSchema>;
+
 export const posSaleSchema = z.object({
+  /** The customer picked at the till (optional: walk-in sales have none). */
+  customerId: z.string().uuid().optional().nullable(),
   items: z
     .array(z.object({
       itemId: z.string().uuid(),

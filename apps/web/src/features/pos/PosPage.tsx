@@ -6,9 +6,10 @@
 import { POS } from '@biz/shared';
 import { useQuery } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { CheckCircle2, HandCoins, Minus, Plus, Printer, Search, ShoppingCart, X } from 'lucide-react';
+import { CheckCircle2, HandCoins, Minus, Phone, Plus, Printer, Search, ShoppingCart, UserPlus, UserRound, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Button, EmptyState, ErrorState, Forbidden, Input, Modal, Select, Spinner, toast } from '../../components/ui';
+import { Alert, Button, EmptyState, ErrorState, Field, Forbidden, Input, Modal, Select, Spinner, toast } from '../../components/ui';
+import { useDebounced } from '../../lib/hooks';
 import { api, ApiError } from '../../lib/api';
 import { DayOpenScreen, useShift } from './Shift';
 import { useAuth, useTenantMe } from '../../lib/auth';
@@ -19,8 +20,10 @@ interface PayType { id: string; name: string; code: string; method: string; requ
 interface Staff { id: string; fullName: string }
 interface Catalog { items: Item[]; paymentTypes: PayType[]; staff: Staff[]; canDiscount: boolean }
 interface Line { key: number; item: Item; qty: number; staff: Staff | null }
+interface Customer { id: string; name: string; mobile: string }
 interface Sale {
   id: string; invoiceNo: string; branchName: string; cashierName: string; createdAt: string; subtotal: string; discountAmount: string; total: string;
+  customerName: string | null; customerMobile: string | null;
   paymentTypeName: string; paymentReference: string | null; amountReceived: string | null; changeDue: string | null; tipAmount: string; tipStaffName: string | null;
   payments: { id: string; paymentTypeName: string; amount: string; reference: string | null }[];
   items: { id: string; name: string; code: string; quantity: string; unitPrice: string; lineTotal: string; staffName: string | null }[];
@@ -46,12 +49,14 @@ export function PosPage() {
   const [cat, setCat] = useState('All');
   const [search, setSearch] = useState('');
   const [cart, setCart] = useState<Line[]>([]);
+  const [customer, setCustomer] = useState<Customer | null>(null);
+  const [pickCustomer, setPickCustomer] = useState(false);
   const [askStaff, setAskStaff] = useState<{ item: Item } | { line: Line } | null>(null);
   const [checkout, setCheckout] = useState(false);
   const [done, setDone] = useState<Sale | null>(null);
   const closeDone = useCallback(() => setDone(null), []);
   const shiftId = useShift().data?.shift?.id ?? null;
-  useEffect(() => { if (!shiftId) { setCart([]); setCartOpen(false); } }, [shiftId]);
+  useEffect(() => { if (!shiftId) { setCart([]); setCustomer(null); setCartOpen(false); } }, [shiftId]);
   // Phones: the cart opens full screen from the bottom bar.
   const [cartOpen, setCartOpen] = useState(false);
 
@@ -139,10 +144,11 @@ export function PosPage() {
         <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
           <h2 className="flex items-center gap-2 font-semibold text-slate-900"><ShoppingCart className="h-4 w-4" /> Cart <span className="text-sm font-medium text-slate-500">({count} items)</span></h2>
           <span className="flex items-center gap-3">
-            {cart.length > 0 && <button type="button" onClick={() => setCart([])} className="text-sm font-medium text-red-700 hover:underline">Clear</button>}
+            {(cart.length > 0 || customer) && <button type="button" onClick={() => { setCart([]); setCustomer(null); }} className="text-sm font-medium text-red-700 hover:underline">Clear</button>}
             <Button variant="secondary" size="sm" className="lg:hidden" onClick={() => setCartOpen(false)}>Add more</Button>
           </span>
         </div>
+        <CustomerBar customer={customer} onPick={() => setPickCustomer(true)} onClear={() => setCustomer(null)} />
         <div className="flex-1 overflow-y-auto px-4">
           {!cart.length && <p className="py-12 text-center text-sm text-slate-500">Tap an item to add it to the bill.</p>}
           {cart.map((l) => (
@@ -197,9 +203,13 @@ export function PosPage() {
           setAskStaff(null);
         }}
       />
+      {pickCustomer && (
+        <CustomerModal onClose={() => setPickCustomer(false)} onPick={(c) => { setCustomer(c); setPickCustomer(false); }} />
+      )}
       {checkout && (
         <CheckoutModal
           cart={cart}
+          customer={customer}
           subtotal={subtotal}
           catalog={q.data!}
           fmt={fmt}
@@ -207,6 +217,7 @@ export function PosPage() {
           onDone={(sale) => {
             setCheckout(false);
             setCart([]);
+            setCustomer(null);
             setDone(sale);
             q.refetch(); // stock has changed
           }}
@@ -257,6 +268,120 @@ function StaffModal({ target, staff, onClose, onPick }: { target: { item: Item }
   );
 }
 
+/** The bill's customer at the top of the cart: walk-in until one is picked or added. */
+function CustomerBar({ customer, onPick, onClear }: { customer: Customer | null; onPick: () => void; onClear: () => void }) {
+  return (
+    <div className="border-b border-slate-200 px-4 py-2.5">
+      {customer ? (
+        <div className="flex items-center gap-2.5 rounded-lg bg-brand-50 px-3 py-2">
+          <UserRound className="h-4 w-4 shrink-0 text-brand-700" />
+          <button type="button" onClick={onPick} className="min-w-0 flex-1 text-left" aria-label="Change customer">
+            <p className="truncate text-sm font-semibold text-slate-900">{customer.name}</p>
+            <p className="text-xs text-slate-600">{customer.mobile}</p>
+          </button>
+          <IconBtn label="Remove customer" onClick={onClear}><X className="h-3.5 w-3.5" /></IconBtn>
+        </div>
+      ) : (
+        <button type="button" onClick={onPick}
+          className="flex h-11 w-full items-center gap-2 rounded-lg border border-dashed border-brand-200 px-3 text-sm font-semibold text-brand-700 hover:bg-brand-50">
+          <UserPlus className="h-4 w-4" /> Add customer <span className="ml-auto text-xs font-medium text-slate-500">Walk-in</span>
+        </button>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Find a customer by name or mobile number, or add a new one with name and mobile.
+ * What was typed in the search fills the new-customer form.
+ */
+function CustomerModal({ onClose, onPick }: { onClose: () => void; onPick: (c: Customer) => void }) {
+  const [q, setQ] = useState('');
+  const term = useDebounced(q.trim(), 250);
+  const list = useQuery({ queryKey: ['pos', 'customers', term], queryFn: () => api.get<{ items: Customer[] }>(`/api/pos/customers?q=${encodeURIComponent(term)}`) });
+  const [adding, setAdding] = useState(false);
+  const [name, setName] = useState('');
+  const [mobile, setMobile] = useState('');
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const items = list.data?.items ?? [];
+
+  const startAdding = () => {
+    const t = q.trim();
+    const looksLikeNumber = /^[+\d][\d\s-]*$/.test(t);
+    setName(looksLikeNumber ? '' : t);
+    setMobile(looksLikeNumber ? t : '');
+    setErrors({}); setError('');
+    setAdding(true);
+  };
+  const save = async () => {
+    const e: Record<string, string> = {};
+    if (name.trim().length < 2) e.name = 'Enter the customer name';
+    if (!/^\+?\d{6,15}$/.test(mobile.trim().replace(/(?!^\+)\D/g, ''))) e.mobile = 'Enter a valid mobile number';
+    setErrors(e); setError('');
+    if (Object.keys(e).length) return;
+    setSaving(true);
+    try {
+      onPick(await api.post<Customer>('/api/pos/customers', { name: name.trim(), mobile: mobile.trim() }));
+      toast.success('Customer added');
+    } catch (err) {
+      if (err instanceof ApiError) { setError(err.message); setErrors(err.fields); } else setError('The customer could not be saved.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (adding) {
+    return (
+      <Modal open onClose={onClose} title="New customer"
+        footer={<><Button variant="secondary" onClick={() => setAdding(false)}>Back to search</Button><Button onClick={save} loading={saving}>Save and use</Button></>}>
+        <form className="space-y-3" onSubmit={(ev) => { ev.preventDefault(); save(); }}>
+          <Field label="Name" required error={errors.name}>
+            <Input value={name} onChange={(ev) => setName(ev.target.value)} placeholder="Customer name" autoFocus={!name} invalid={!!errors.name} className="h-11" />
+          </Field>
+          <Field label="Mobile number" required error={errors.mobile}>
+            <Input value={mobile} onChange={(ev) => setMobile(ev.target.value)} placeholder="e.g. 5555 1234" type="tel" inputMode="tel" autoFocus={!!name} invalid={!!errors.mobile} className="h-11" />
+          </Field>
+          {error && <Alert tone="error">{error}</Alert>}
+          <button type="submit" className="hidden" />
+        </form>
+      </Modal>
+    );
+  }
+
+  return (
+    <Modal open onClose={onClose} title="Customer"
+      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button icon={<UserPlus className="h-4 w-4" />} onClick={startAdding}>New customer</Button></>}>
+      <div className="relative mb-3">
+        <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+        <Input value={q} onChange={(ev) => setQ(ev.target.value)} placeholder="Search by name or mobile number" className="h-11 pl-9" aria-label="Search customers" autoFocus
+          onKeyDown={(ev) => { if (ev.key === 'Enter' && term === q.trim()) { if (items.length === 1) onPick(items[0]); else if (!items.length && q.trim()) startAdding(); } }} />
+      </div>
+      {list.isLoading ? <Spinner /> : list.error ? <Alert tone="error">The customers could not be loaded.</Alert> : items.length ? (
+        <div className="space-y-1.5">
+          {!term && <p className="text-xs font-medium text-slate-500">Recent customers</p>}
+          {items.map((c) => (
+            <button key={c.id} type="button" onClick={() => onPick(c)}
+              className="flex min-h-[52px] w-full items-center gap-3 rounded-lg border border-slate-200 p-2.5 text-left hover:border-brand-600 hover:bg-brand-50">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-brand-100 text-xs font-bold text-brand-700">
+                {c.name.split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase()}
+              </span>
+              <span className="min-w-0 flex-1 truncate text-sm font-medium text-slate-800">{c.name}</span>
+              <span className="flex items-center gap-1 text-sm text-slate-600"><Phone className="h-3.5 w-3.5" />{c.mobile}</span>
+            </button>
+          ))}
+        </div>
+      ) : (
+        <div className="py-6 text-center text-sm text-slate-500">
+          <p>{term ? `No customer matches "${term}".` : 'No customers yet.'}</p>
+          <Button variant="secondary" className="mt-3" icon={<UserPlus className="h-4 w-4" />} onClick={startAdding}>Add {term ? `"${term}"` : 'a customer'}</Button>
+        </div>
+      )}
+    </Modal>
+  );
+}
+
 /** Quick tip amounts drawn as banknotes, each in its own colour. */
 const TIP_NOTES = [
   { value: 10, tint: '#bbf7d0', ink: '#166534' },
@@ -280,8 +405,8 @@ function effectiveAmounts(lines: PayLine[], due: number) {
   });
 }
 
-function CheckoutModal({ cart, subtotal, catalog, fmt, onClose, onDone }: {
-  cart: Line[]; subtotal: number; catalog: Catalog; fmt: (n: number | string) => string; onClose: () => void; onDone: (s: Sale) => void;
+function CheckoutModal({ cart, customer, subtotal, catalog, fmt, onClose, onDone }: {
+  cart: Line[]; customer: Customer | null; subtotal: number; catalog: Catalog; fmt: (n: number | string) => string; onClose: () => void; onDone: (s: Sale) => void;
 }) {
   const [mode, setMode] = useState<'percent' | 'amount'>('percent');
   const [disc, setDisc] = useState('');
@@ -327,6 +452,7 @@ function CheckoutModal({ cart, subtotal, catalog, fmt, onClose, onDone }: {
     setSaving(true);
     try {
       const sale = await api.post<Sale>('/api/pos/sales', {
+        customerId: customer?.id ?? null,
         items: cart.map((l) => ({ itemId: l.item.id, quantity: l.qty, staffUserId: l.staff?.id ?? null })),
         discount: dv > 0 ? { type: mode, value: dv } : null,
         tip: tipAmount > 0 ? { amount: tipAmount, staffUserId: tipStaff || null } : null,
@@ -344,6 +470,10 @@ function CheckoutModal({ cart, subtotal, catalog, fmt, onClose, onDone }: {
     <Modal open onClose={onClose} title="Checkout"
       footer={<><Button variant="secondary" onClick={onClose}>Back</Button><Button onClick={complete} loading={saving} className="bg-green-600 hover:bg-green-700">Complete sale · {fmt(due)}</Button></>}>
       <div className="space-y-5 text-sm">
+        <p className="flex items-center gap-2 text-slate-600">
+          <UserRound className="h-4 w-4" />
+          {customer ? <span><b className="text-slate-900">{customer.name}</b> · {customer.mobile}</span> : <span>Walk-in customer</span>}
+        </p>
         {catalog.canDiscount && (
           <div>
             <p className="mb-2 font-semibold text-slate-800">Discount</p>
@@ -459,7 +589,7 @@ function printReceipt(sale: Sale, fmt: (n: number | string) => string, company: 
     const rows = sale.items.map((i) => `<tr><td>${esc(i.name)}${i.staffName ? `<br><small>Staff: ${esc(i.staffName)}</small>` : ''}</td><td>${Number(i.quantity)}</td><td class="r">${esc(fmt(i.lineTotal))}</td></tr>`).join('');
     const pays = sale.payments.map((p) => row(`Paid by ${esc(p.paymentTypeName)}${p.reference ? ` (${esc(p.reference)})` : ''}`, esc(fmt(p.amount)))).join('');
     w.document.write(`<!doctype html><title>${esc(sale.invoiceNo)}</title><style>body{font:13px system-ui;margin:16px}table{width:100%;border-collapse:collapse}td{padding:4px 0;vertical-align:top}h1{font-size:16px;margin:0}.r{text-align:right}.t td{border-top:1px solid #000}</style>
-      <h1>${esc(company)}</h1><div>${esc(sale.branchName)}</div><div>${esc(sale.invoiceNo)} · ${esc(new Date(sale.createdAt).toLocaleString())}</div><div>Cashier: ${esc(sale.cashierName)}</div><hr>
+      <h1>${esc(company)}</h1><div>${esc(sale.branchName)}</div><div>${esc(sale.invoiceNo)} · ${esc(new Date(sale.createdAt).toLocaleString())}</div><div>Cashier: ${esc(sale.cashierName)}</div>${sale.customerName ? `<div>Customer: ${esc(sale.customerName)}${sale.customerMobile ? ` · ${esc(sale.customerMobile)}` : ''}</div>` : ''}<hr>
       <table>${rows}<tr class="t"><td>Subtotal</td><td></td><td class="r">${esc(fmt(sale.subtotal))}</td></tr>
       ${Number(sale.discountAmount) ? row('Discount', `− ${esc(fmt(sale.discountAmount))}`) : ''}
       ${tip ? row(`Tip${sale.tipStaffName ? ` (${esc(sale.tipStaffName)})` : ''}`, esc(fmt(tip))) : ''}

@@ -31,6 +31,24 @@ export const posShifts = pgTable('pos_shifts', {
   foreignKey({ columns: [t.tenantId, t.userId], foreignColumns: [users.tenantId, users.id], name: 'pos_shifts_user_fk' }),
 ]);
 
+/**
+ * Customers picked or added at the till. One mobile number per company, so the cashier can
+ * find a returning customer by typing part of the number or the name.
+ */
+export const customers = pgTable('customers', {
+  id: id(),
+  tenantId: uuid('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
+  name: text('name').notNull(),
+  /** Digits only (a leading + is kept), so "5555 1234" and "55551234" are the same number. */
+  mobile: text('mobile').notNull(),
+  createdBy: uuid('created_by'),
+  createdAt: createdAt(),
+}, (t) => [
+  unique('customers_tenant_id_uq').on(t.tenantId, t.id),
+  unique('customers_tenant_mobile_uq').on(t.tenantId, t.mobile),
+  index('customers_tenant_name_idx').on(t.tenantId, t.name),
+]);
+
 export const posSales = pgTable('pos_sales', {
   id: id(),
   tenantId: uuid('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
@@ -58,6 +76,10 @@ export const posSales = pgTable('pos_sales', {
   /** The cashier's shift and the business day the sale counts for (null for sales made before shifts). */
   shiftId: uuid('shift_id'),
   businessDate: date('business_date'),
+  /** The customer, if one was picked; name and mobile are copied so the receipt never changes. */
+  customerId: uuid('customer_id'),
+  customerName: text('customer_name'),
+  customerMobile: text('customer_mobile'),
   notes: text('notes'),
   createdAt: createdAt(),
 }, (t) => [
@@ -70,6 +92,8 @@ export const posSales = pgTable('pos_sales', {
   foreignKey({ columns: [t.tenantId, t.tipStaffUserId], foreignColumns: [users.tenantId, users.id], name: 'pos_sales_tip_staff_fk' }),
   foreignKey({ columns: [t.tenantId, t.shiftId], foreignColumns: [posShifts.tenantId, posShifts.id], name: 'pos_sales_shift_fk' }),
   index('pos_sales_shift_idx').on(t.shiftId),
+  foreignKey({ columns: [t.tenantId, t.customerId], foreignColumns: [customers.tenantId, customers.id], name: 'pos_sales_customer_fk' }),
+  index('pos_sales_customer_idx').on(t.tenantId, t.customerId),
 ]);
 
 export const posSaleItems = pgTable('pos_sale_items', {

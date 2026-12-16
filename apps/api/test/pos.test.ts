@@ -218,3 +218,39 @@ describe('Close day report', () => {
     expect((await cashier.get('/api/pos/shift/report')).json().bills).toBe(0);
   });
 });
+
+describe('Customers at the till', () => {
+  let custId = '';
+  it('adds a customer with name and mobile, ignoring spaces in the number', async () => {
+    const r = await owner.post('/api/pos/customers', { name: 'Sara Ahmed', mobile: '5555 1234' });
+    expect(r.statusCode).toBe(201);
+    expect(r.json()).toMatchObject({ name: 'Sara Ahmed', mobile: '55551234' });
+    custId = r.json().id;
+    await owner.post('/api/pos/customers', { name: 'Omar Khan', mobile: '+974 6600 7788' });
+  });
+
+  it('refuses a second customer with the same mobile, and bad input', async () => {
+    const dup = await owner.post('/api/pos/customers', { name: 'Someone Else', mobile: '5555-1234' });
+    expect(dup.statusCode).toBe(409);
+    expect(dup.json().error.message).toContain('Sara Ahmed');
+    expect((await owner.post('/api/pos/customers', { name: 'X', mobile: '12' })).statusCode).toBe(400);
+  });
+
+  it('finds customers by part of the name or the mobile number', async () => {
+    const names = async (q: string) => (await owner.get(`/api/pos/customers?q=${encodeURIComponent(q)}`)).json().items.map((c: any) => c.name);
+    expect(await names('sara')).toEqual(['Sara Ahmed']);
+    expect(await names('1234')).toEqual(['Sara Ahmed']);
+    expect(await names('6600 77')).toEqual(['Omar Khan']);
+    expect(await names('khan')).toEqual(['Omar Khan']);
+    expect(await names('%')).toEqual([]);
+    expect((await names('')).length).toBe(2);
+  });
+
+  it('keeps the customer on the sale, and other companies cannot see them', async () => {
+    const r = await owner.post('/api/pos/sales', { customerId: custId, items: [{ itemId: ids.BP02, quantity: 1 }], payments: [{ paymentTypeId: pay.CASH, amount: 650 }] });
+    expect(r.statusCode).toBe(201);
+    expect(r.json()).toMatchObject({ customerId: custId, customerName: 'Sara Ahmed', customerMobile: '55551234' });
+    const globex = api(app, await login(app, 'GLOBEX', 'globex.owner'));
+    expect((await globex.get('/api/pos/customers?q=sara')).json().items ?? []).toEqual([]);
+  });
+});
