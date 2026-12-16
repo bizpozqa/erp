@@ -24,6 +24,7 @@ import { ContactPage, FeaturesPage, HomePage, PricingPage } from './features/sit
 import { SignupPage, VerifyEmailPage } from './features/site/SignupPages';
 import { PosPage } from './features/pos/PosPage';
 import { ReportsPage } from './features/reports/ReportsPage';
+import { AppsAdminPage } from './features/platform/AppsAdminPage';
 import { PlatformAuditPage } from './features/platform/PlatformAuditPage';
 import { PlatformDashboardPage } from './features/platform/PlatformDashboardPage';
 import { GlobalUsersPage } from './features/platform/GlobalUsersPage';
@@ -117,6 +118,7 @@ export function App() {
         <Route path="tenants/:id" element={<Guard perm={PP.tenantsView}><TenantDetailPage /></Guard>} />
         <Route path="subscriptions" element={<Guard perm={PP.subscriptionsView}><SubscriptionsAdminPage /></Guard>} />
         <Route path="plans" element={<Guard perm={PP.plansView}><PlansPage /></Guard>} />
+        <Route path="apps" element={<Guard perm={PP.appsView}><AppsAdminPage /></Guard>} />
         <Route path="users" element={<Guard perm={PP.usersView}><GlobalUsersPage /></Guard>} />
         <Route path="settings" element={<Guard perm={PP.settingsView}><PlatformSettingsPage /></Guard>} />
         <Route path="system-logs" element={<Guard perm={PP.logsView}><SystemLogsPage /></Guard>} />

@@ -78,7 +78,7 @@ export const coreModule: ModuleManifest = {
       label: 'Modules',
       icon: 'Boxes',
       children: [
-        { key: 'module-overview', label: 'Module Overview', path: '/modules', permission: P.modules.view },
+        { key: 'module-overview', label: 'Apps', path: '/modules', permission: P.modules.view },
         { key: 'module-config', label: 'Module Configuration', path: '/modules/configuration', permission: P.modules.configure },
       ],
     },
