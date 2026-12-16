@@ -2,19 +2,19 @@
  * POS Billing (/api/pos). Sales are made in the user's active branch. Prices, discounts and
  * totals are always worked out here from the master data, never taken from the browser.
  */
-import { POS, posSaleSchema } from '@biz/shared';
-import { and, asc, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
+import { normalizeMobile, POS, posCustomerSchema, posSaleSchema } from '@biz/shared';
+import { and, asc, desc, eq, ilike, inArray, isNull, or, sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { isModuleEnabledForBranch } from '../../core/access';
 import { audit } from '../../core/audit';
 import type { TenantUserContext } from '../../core/context';
 import { schema, withTenant, type Tx } from '../../core/db';
-import { badRequest, forbidden, notFound } from '../../core/errors';
+import { badRequest, conflict, forbidden, notFound } from '../../core/errors';
 import { idParam, parse } from '../../core/validate';
 import { requireAnyPermission, requirePermission, userCtx } from '../../plugins/guards';
 
-const { catalogItems, categories, paymentTypes, users, posSales, posSaleItems, posSalePayments, branches, itemStock, packageItems, posShifts, tenants } = schema;
+const { catalogItems, categories, paymentTypes, users, posSales, posSaleItems, posSalePayments, branches, itemStock, packageItems, posShifts, tenants, customers } = schema;
 
 const cents = (n: number) => Math.round(n * 100) / 100;
 export const invoiceNo = (n: number) => `INV-${String(n).padStart(6, '0')}`;
@@ -198,6 +198,43 @@ export default async function posRoutes(app: FastifyInstance) {
     });
   });
 
+  /**
+   * Customer search for the till: matches part of the name or part of the mobile number.
+   * With no search text it lists the newest customers.
+   */
+  const customerQuery = z.object({ q: z.string().trim().max(100).optional().default('') });
+  app.get('/customers', { preHandler: [requirePermission(POS.open)] }, async (req) => {
+    const a = userCtx(req);
+    const { q } = parse(customerQuery, req.query);
+    return withTenant(a.tenantId, async (tx) => {
+      const digits = normalizeMobile(q).replace('+', '');
+      const like = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+      const where = and(
+        eq(customers.tenantId, a.tenantId),
+        q ? or(ilike(customers.name, like), digits.length >= 2 ? ilike(customers.mobile, `%${digits}%`) : undefined) : undefined,
+      );
+      const rows = await tx.select({ id: customers.id, name: customers.name, mobile: customers.mobile }).from(customers).where(where)
+        .orderBy(q ? sql`(${customers.mobile} = ${normalizeMobile(q)}) desc` : desc(customers.createdAt), asc(customers.name)).limit(20);
+      return { items: rows };
+    });
+  });
+
+  app.post('/customers', { preHandler: [requirePermission(POS.open)] }, async (req, reply) => {
+    const a = userCtx(req);
+    const body = parse(posCustomerSchema, req.body);
+    const c = await withTenant(a.tenantId, async (tx) => {
+      const [same] = await tx.select().from(customers).where(and(eq(customers.tenantId, a.tenantId), eq(customers.mobile, body.mobile)));
+      if (same) throw conflict(`This mobile number is already saved for ${same.name}. Search for it instead.`);
+      const [row] = await tx.insert(customers).values({ tenantId: a.tenantId, name: body.name, mobile: body.mobile, createdBy: a.userId })
+        .onConflictDoNothing().returning();
+      if (!row) throw conflict('This mobile number is already saved. Search for it instead.');
+      await audit(tx, req, { action: 'pos.customer.create', entityType: 'customer', entityId: row.id, summary: `Customer ${row.name} (${row.mobile}) added` });
+      return row;
+    });
+    reply.status(201);
+    return { id: c.id, name: c.name, mobile: c.mobile };
+  });
+
   app.post('/sales', { preHandler: [requirePermission(POS.open)] }, async (req, reply) => {
     const a = userCtx(req);
     const body = parse(posSaleSchema, req.body);
@@ -210,6 +247,11 @@ export default async function posRoutes(app: FastifyInstance) {
       const businessDate = shift?.businessDate ?? (await tx
         .select({ day: sql<string>`(now() at time zone coalesce(${branches.timezone}, ${tenants.timezone}, 'UTC'))::date::text` })
         .from(branches).innerJoin(tenants, eq(tenants.id, branches.tenantId)).where(eq(branches.id, branchId)))[0]!.day;
+
+      const [customer] = body.customerId
+        ? await tx.select().from(customers).where(and(eq(customers.tenantId, a.tenantId), eq(customers.id, body.customerId)))
+        : [];
+      if (body.customerId && !customer) throw badRequest('The customer was not found. Pick them again.');
 
       const ids = [...new Set(body.items.map((i) => i.itemId))];
       const found = await tx
@@ -308,6 +350,7 @@ export default async function posRoutes(app: FastifyInstance) {
           paymentTypeId: first.paymentTypeId, paymentTypeName: [...new Set(pays.map((p) => p.paymentTypeName))].join(' + '),
           paymentReference: pays.length === 1 ? first.reference : null,
           amountReceived: paid.toFixed(2), changeDue: change.toFixed(2),
+          customerId: customer?.id ?? null, customerName: customer?.name ?? null, customerMobile: customer?.mobile ?? null,
           notes: body.notes ?? null, shiftId: shift?.id ?? null, businessDate,
         })
         .returning();
