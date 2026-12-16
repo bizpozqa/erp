@@ -7,6 +7,7 @@ import { MODULES } from '@biz/shared';
 import { notInArray, sql } from 'drizzle-orm';
 import { schema, withSystem } from '../../core/db';
 
+const isReleased = (status: string) => status === 'core' || status === 'available' || status === 'beta';
 const excluded = (column: string) => sql.raw(`excluded.${column}`);
 
 export async function syncModuleRegistry() {
@@ -24,6 +25,9 @@ export async function syncModuleRegistry() {
       tenantAvailable: m.tenantAvailable,
       branchScoped: m.branchScoped,
       isPlaceholder: !!m.placeholder,
+      // Only used when a module is first inserted: released modules start active, the rest
+      // wait for a platform admin to activate them on the Apps page.
+      platformActive: isReleased(m.status),
       navigation: m.navigation,
       sortOrder: order,
     }));

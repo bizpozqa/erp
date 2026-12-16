@@ -38,6 +38,11 @@ export const modules = pgTable('modules', {
   tenantAvailable: boolean('tenant_available').notNull().default(true),
   branchScoped: boolean('branch_scoped').notNull().default(false),
   isPlaceholder: boolean('is_placeholder').notNull().default(false),
+  /**
+   * Set by platform admins on the Apps page. Only active apps are shown to companies
+   * (store admins) and can be switched on by them. Never overwritten by the registry sync.
+   */
+  platformActive: boolean('platform_active').notNull().default(false),
   navigation: jsonb('navigation').notNull().default(sql`'[]'::jsonb`),
   sortOrder: integer('sort_order').notNull().default(0),
   updatedAt: updatedAt(),

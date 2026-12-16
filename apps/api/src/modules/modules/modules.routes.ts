@@ -2,25 +2,28 @@
 import { CORE_MODULE_KEY, MODULES, P, getModule, moduleConfigSchema } from '@biz/shared';
 import { and, eq, inArray, isNull } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
-import { currentSubscription } from '../../core/access';
+import { currentSubscription, platformActiveModules } from '../../core/access';
 import { audit } from '../../core/audit';
 import { schema, withTenant } from '../../core/db';
 import { badRequest, forbidden, notFound } from '../../core/errors';
 import { parse } from '../../core/validate';
-import { requirePermission, userCtx } from '../../plugins/guards';
+import { requirePermission, requireUser, userCtx } from '../../plugins/guards';
 
 const { tenantModules, planModules, branchModules, branches } = schema;
 
 export default async function moduleRoutes(app: FastifyInstance) {
-  app.get('/', { preHandler: [requirePermission(P.modules.view)] }, async (req) => {
+  // Open to every company user: the Apps page is shown to all roles by default.
+  app.get('/', { preHandler: [requireUser] }, async (req) => {
     const a = userCtx(req);
     return withTenant(a.tenantId, async (tx) => {
       const sub = await currentSubscription(tx, a.tenantId);
       const inPlan = new Set(sub ? (await tx.select().from(planModules).where(eq(planModules.planId, sub.planId))).map((r) => r.moduleKey) : []);
       const tm = await tx.select().from(tenantModules).where(eq(tenantModules.tenantId, a.tenantId));
       const bm = await tx.select().from(branchModules).where(eq(branchModules.tenantId, a.tenantId));
+      // Companies only see the apps a platform admin has activated on the admin Apps page.
+      const active = await platformActiveModules(tx);
       return {
-        items: MODULES.map((m) => {
+        items: MODULES.filter((m) => active.has(m.key)).map((m) => {
           const t = tm.find((x) => x.moduleKey === m.key);
           return {
             key: m.key, name: m.name, icon: m.icon, description: m.description, category: m.category, status: m.status,
@@ -48,6 +51,7 @@ export default async function moduleRoutes(app: FastifyInstance) {
     return withTenant(a.tenantId, async (tx) => {
       if (body.enabled) {
         if (!m.tenantAvailable) throw badRequest(`${m.name} is not available yet.`);
+        if (!(await platformActiveModules(tx)).has(key)) throw badRequest(`${m.name} is not available yet.`);
         const sub = await currentSubscription(tx, a.tenantId);
         const ok = sub && (await tx.select().from(planModules).where(and(eq(planModules.planId, sub.planId), eq(planModules.moduleKey, key)))).length;
         if (!ok) throw forbidden(`${m.name} is not included in your plan.`);

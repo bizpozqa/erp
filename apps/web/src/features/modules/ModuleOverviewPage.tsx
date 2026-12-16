@@ -23,7 +23,7 @@ export function ModuleOverviewPage() {
   const labels = { active: 'Active in your company', available: 'Available', upcoming: 'Coming soon' };
   return (
     <div>
-      <PageHeader title="Module overview" description="Business modules plug into this platform. New ones appear here as they are released." />
+      <PageHeader title="Apps" description="Apps available to your company. New ones appear here as they are released. Switch them on under Module Configuration." />
       {groups.map((g) => {
         const items = data!.items.filter((m) => bucket(m) === g);
         if (!items.length) return null;

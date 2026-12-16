@@ -78,7 +78,8 @@ export const coreModule: ModuleManifest = {
       label: 'Modules',
       icon: 'Boxes',
       children: [
-        { key: 'module-overview', label: 'Module Overview', path: '/modules', permission: P.modules.view },
+        // Every store user sees the Apps page; switching apps on/off still needs modules.configure.
+        { key: 'module-overview', label: 'Apps', path: '/modules' },
         { key: 'module-config', label: 'Module Configuration', path: '/modules/configuration', permission: P.modules.configure },
       ],
     },

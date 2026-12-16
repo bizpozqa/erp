@@ -7,7 +7,7 @@ import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
 import { schema, type Tx } from './db';
 import { effectiveSubscriptionStatus, isSubscriptionUsable } from './subscription-state';
 
-const { users, tenants, subscriptions, planModules, tenantModules, userRoles, rolePermissions, roles, branches, userBranchAccess, branchModules } = schema;
+const { users, tenants, subscriptions, planModules, tenantModules, userRoles, rolePermissions, roles, branches, userBranchAccess, branchModules, modules } = schema;
 
 export type UserRow = typeof users.$inferSelect;
 export type TenantRow = typeof tenants.$inferSelect;
@@ -32,7 +32,13 @@ export interface UserAccess {
 /** Pages an owner can still open while the subscription is expired or suspended. */
 const RESTRICTED_PERMISSIONS = [P.dashboard.view, P.company.view, P.subscription.view];
 
-/** Modules the tenant can use right now: core + (in plan AND enabled by tenant AND released). */
+/** Keys of the apps a platform admin has activated on the Apps page (core is always active). */
+export async function platformActiveModules(tx: Tx): Promise<Set<string>> {
+  const rows = await tx.select({ key: modules.key }).from(modules).where(eq(modules.platformActive, true));
+  return new Set([CORE_MODULE_KEY, ...rows.map((r) => r.key)]);
+}
+
+/** Modules the tenant can use right now: core + (activated by the platform AND in plan AND enabled by tenant AND released). */
 export async function enabledModulesFor(tx: Tx, tenantId: string, planId: string | null): Promise<Set<string>> {
   const result = new Set<string>([CORE_MODULE_KEY]);
   if (!planId) return result;
@@ -40,6 +46,7 @@ export async function enabledModulesFor(tx: Tx, tenantId: string, planId: string
     .select({ key: tenantModules.moduleKey })
     .from(tenantModules)
     .innerJoin(planModules, and(eq(planModules.moduleKey, tenantModules.moduleKey), eq(planModules.planId, planId)))
+    .innerJoin(modules, and(eq(modules.key, tenantModules.moduleKey), eq(modules.platformActive, true)))
     .where(and(eq(tenantModules.tenantId, tenantId), eq(tenantModules.enabled, true)));
   const released = new Set(MODULES.filter((m) => m.status === 'available' || m.status === 'beta').map((m) => m.key));
   for (const r of rows) if (released.has(r.key)) result.add(r.key);
