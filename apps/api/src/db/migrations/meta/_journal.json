@@ -92,6 +92,13 @@
       "when": 1797453000000,
       "tag": "0012_platform_apps",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1797454000000,
+      "tag": "0013_platform_apps_fix",
+      "breakpoints": true
     }
   ]
 }
