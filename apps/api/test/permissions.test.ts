@@ -33,7 +33,7 @@ describe('staff with limited permissions (Cashier)', () => {
 
   it('is refused by every protected API it lacks', async () => {
     const c = api(app, await login(app, 'ACME', 'acme.cashier'));
-    for (const url of ['/api/users', '/api/roles', '/api/branches', '/api/company', '/api/settings/security', '/api/activity/audit', '/api/modules']) {
+    for (const url of ['/api/users', '/api/roles', '/api/branches', '/api/company', '/api/settings/security', '/api/activity/audit']) {
       expect((await c.get(url)).statusCode, url).toBe(403);
     }
     expect((await c.post('/api/users', {})).statusCode).toBe(403);

@@ -55,3 +55,15 @@ describe('platform Apps page', () => {
     expect((await owner.get('/api/platform/apps')).statusCode).toBe(403);
   });
 });
+
+describe('store Apps page for every role', () => {
+  it('is shown to a cashier by default, read-only', async () => {
+    const s = await login(app, 'ACME', 'acme.cashier');
+    expect(JSON.stringify(s.me.navigation)).toContain('"/modules"');
+    const c = api(app, s);
+    const res = await c.get('/api/modules');
+    expect(res.statusCode).toBe(200);
+    expect((res.json().items as any[]).map((m) => m.key)).toContain('pos');
+    expect((await c.put('/api/modules/pos', { enabled: false })).statusCode).toBe(403);
+  });
+});

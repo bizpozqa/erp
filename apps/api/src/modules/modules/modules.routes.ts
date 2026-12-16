@@ -7,12 +7,13 @@ import { audit } from '../../core/audit';
 import { schema, withTenant } from '../../core/db';
 import { badRequest, forbidden, notFound } from '../../core/errors';
 import { parse } from '../../core/validate';
-import { requirePermission, userCtx } from '../../plugins/guards';
+import { requirePermission, requireUser, userCtx } from '../../plugins/guards';
 
 const { tenantModules, planModules, branchModules, branches } = schema;
 
 export default async function moduleRoutes(app: FastifyInstance) {
-  app.get('/', { preHandler: [requirePermission(P.modules.view)] }, async (req) => {
+  // Open to every company user: the Apps page is shown to all roles by default.
+  app.get('/', { preHandler: [requireUser] }, async (req) => {
     const a = userCtx(req);
     return withTenant(a.tenantId, async (tx) => {
       const sub = await currentSubscription(tx, a.tenantId);

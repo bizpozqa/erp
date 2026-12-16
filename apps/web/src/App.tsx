@@ -140,7 +140,7 @@ export function App() {
         <Route path="access/roles/:id" element={<Guard perm={P.roles.view}><RoleEditorPage /></Guard>} />
         <Route path="masters" element={<MasterDataPage />} />
         <Route path="masters/:tab" element={<MasterDataPage />} />
-        <Route path="modules" element={<Guard perm={P.modules.view}><ModuleOverviewPage /></Guard>} />
+        <Route path="modules" element={<ModuleOverviewPage />} />
         <Route path="modules/configuration" element={<Guard perm={P.modules.configure}><ModuleConfigPage /></Guard>} />
         <Route path="apps/pos" element={<PosPage />} />
         <Route path="apps/:key" element={<ModulePlaceholderPage />} />
