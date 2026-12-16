@@ -3,12 +3,14 @@ import { useQuery } from '@tanstack/react-query';
 import { Boxes, Building2, CreditCard, Users } from 'lucide-react';
 import { POS } from '@biz/shared';
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import clsx from 'clsx';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Card, EmptyState, ErrorState, PageHeader, Skeleton, StatCard, StatusBadge } from '../../components/ui';
 import { api } from '../../lib/api';
 import { useAuth, useTenantMe } from '../../lib/auth';
 import { fmtDateTime } from '../../lib/format';
 import { BarChart } from './BarChart';
+import { SalesDashboard } from './SalesDashboard';
 import { ShiftsDashboard } from './ShiftsDashboard';
 
 const PHONE = '(max-width: 767px)';
@@ -27,18 +29,38 @@ function usePhone() {
 export function DashboardPage() {
   const { can } = useAuth();
   const phone = usePhone();
-  return phone && can(POS.reports) ? <ShiftsDashboard /> : <CompanyDashboard />;
+  if (!can(POS.reports)) return <CompanyDashboard />;
+  return phone ? <ShiftsDashboard /> : <CompanyDashboard salesTab />;
 }
 
-function CompanyDashboard() {
+/** On desktop, people who see POS reports get two tabs: Overview, and Sales & shifts (the phone dashboard, laid out wide). */
+function DashboardTabs({ tab, onTab }: { tab: string; onTab: (t: string) => void }) {
+  return (
+    <nav className="mb-5 flex gap-1 border-b border-slate-200">
+      {[['overview', 'Overview'], ['sales', 'Sales & shifts']].map(([k, label]) => (
+        <button key={k} type="button" onClick={() => onTab(k)}
+          className={clsx('whitespace-nowrap border-b-2 px-3 py-2 text-sm font-medium', tab === k ? 'border-brand-600 text-brand-700' : 'border-transparent text-slate-500 hover:text-slate-700')}>
+          {label}
+        </button>
+      ))}
+    </nav>
+  );
+}
+
+function CompanyDashboard({ salesTab = false }: { salesTab?: boolean }) {
+  const [params, setParams] = useSearchParams();
+  const tab = salesTab && params.get('tab') === 'sales' ? 'sales' : 'overview';
+  const onTab = (t: string) => setParams(t === 'sales' ? { tab: 'sales' } : {}, { replace: true });
   const me = useTenantMe();
-  const { data, isLoading, error, refetch } = useQuery({ queryKey: ['dashboard', me.activeBranchId], queryFn: () => api.get('/api/dashboard') });
+  const { data, isLoading, error, refetch } = useQuery({ queryKey: ['dashboard', me.activeBranchId], queryFn: () => api.get('/api/dashboard'), enabled: tab === 'overview' });
+  const header = <PageHeader title={`Welcome, ${me.user.fullName.split(' ')[0]}`} description={`${me.tenant.name}${me.branches.find((b) => b.id === me.activeBranchId) ? ` · ${me.branches.find((b) => b.id === me.activeBranchId)!.name}` : ''}`} />;
+  if (tab === 'sales') return <div>{header}<DashboardTabs tab={tab} onTab={onTab} /><SalesDashboard /></div>;
   if (error) return <ErrorState error={error} onRetry={refetch} />;
   const c = data?.cards;
-  const branch = me.branches.find((b) => b.id === me.activeBranchId);
   return (
     <div>
-      <PageHeader title={`Welcome, ${me.user.fullName.split(' ')[0]}`} description={`${me.tenant.name}${branch ? ` · ${branch.name}` : ''}`} />
+      {header}
+      {salesTab && <DashboardTabs tab={tab} onTab={onTab} />}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {isLoading ? (
           Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-28 w-full rounded-xl" />)
