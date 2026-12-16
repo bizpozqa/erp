@@ -10,7 +10,9 @@ import { BranchSelector } from './BranchSelector';
 import { DayCloseButton } from '../features/pos/Shift';
 import { Breadcrumbs } from './Breadcrumbs';
 import { NotificationsBell } from './Notifications';
+import { LanguageSwitcher } from './LanguageSwitcher';
 import { Sidebar } from './Sidebar';
+import { useT } from '../lib/i18n';
 
 function CompanyMark({ name, logoUrl }: { name: string; logoUrl: string | null }) {
   return (
@@ -29,37 +31,39 @@ export function AppShell() {
   const me = useTenantMe();
   const { logout } = useAuth();
   const nav = useNavigate();
+  const t = useT();
   const [open, setOpen] = useState(false);
   // The menu is always hidden and slides in from the menu button. The POS till also gets a tighter layout.
   const focus = useLocation().pathname.startsWith('/apps/pos');
   return (
     <div className="min-h-screen">
-      <Sidebar items={me.navigation} open={open} overlay onClose={() => setOpen(false)} header={<CompanyMark name={me.tenant.name} logoUrl={me.tenant.logoUrl} />} />
+      <Sidebar items={me.navigation} closeLabel={t('Close menu')} translate={t} open={open} overlay onClose={() => setOpen(false)} header={<CompanyMark name={me.tenant.name} logoUrl={me.tenant.logoUrl} />} />
       <div>
         <header className={clsx('sticky top-0 z-20 flex items-center gap-2 border-b border-slate-200 bg-white/95 px-4 backdrop-blur sm:gap-3 sm:px-6', focus ? 'h-14' : 'h-16')}>
-          <button className="-ml-1 rounded-lg p-2 text-slate-500 hover:bg-slate-100" onClick={() => setOpen(true)} aria-label="Open menu">
+          <button className="-ms-1 rounded-lg p-2 text-slate-500 hover:bg-slate-100" onClick={() => setOpen(true)} aria-label={t('Open menu')}>
             <Menu className="h-5 w-5" />
           </button>
-          {focus ? <span className="hidden truncate text-sm font-semibold text-slate-800 sm:inline">POS Billing</span> : <span className="hidden truncate text-sm font-semibold text-slate-800 md:inline">{me.tenant.name}</span>}
+          {focus ? <span className="hidden truncate text-sm font-semibold text-slate-800 sm:inline">{t('POS Billing')}</span> : <span className="hidden truncate text-sm font-semibold text-slate-800 md:inline">{me.tenant.name}</span>}
+          <LanguageSwitcher />
           <BranchSelector />
           {focus && <DayCloseButton />}
-          <div className="ml-auto flex items-center gap-1 sm:gap-2">
+          <div className="ms-auto flex items-center gap-1 sm:gap-2">
             <NotificationsBell />
             <Dropdown
               trigger={
                 <span className="flex items-center gap-2">
                   <Avatar name={me.user.fullName} src={me.user.avatarUrl} size="sm" />
-                  <span className="hidden text-left sm:block">
+                  <span className="hidden text-start sm:block">
                     <span className="block text-sm font-medium leading-tight text-slate-800">{me.user.fullName}</span>
-                    <span className="block text-xs leading-tight text-slate-500">{me.user.isOwner ? 'Company Owner' : me.user.username}</span>
+                    <span className="block text-xs leading-tight text-slate-500">{me.user.isOwner ? t('Company Owner') : me.user.username}</span>
                   </span>
                 </span>
               }
               items={[
-                { label: 'My profile', icon: <UserRound className="h-4 w-4" />, onClick: () => nav('/profile') },
-                { label: 'Change password', icon: <KeyRound className="h-4 w-4" />, onClick: () => nav('/change-password') },
-                { label: 'Help & support', icon: <LifeBuoy className="h-4 w-4" />, onClick: () => nav('/support') },
-                { label: 'Sign out', icon: <LogOut className="h-4 w-4" />, onClick: logout, danger: true },
+                { label: t('My profile'), icon: <UserRound className="h-4 w-4" />, onClick: () => nav('/profile') },
+                { label: t('Change password'), icon: <KeyRound className="h-4 w-4" />, onClick: () => nav('/change-password') },
+                { label: t('Help & support'), icon: <LifeBuoy className="h-4 w-4" />, onClick: () => nav('/support') },
+                { label: t('Sign out'), icon: <LogOut className="h-4 w-4" />, onClick: logout, danger: true },
               ]}
             />
           </div>

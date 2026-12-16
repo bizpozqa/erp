@@ -27,7 +27,7 @@ export function Dropdown({ trigger, items, align = 'right', children }: { trigge
         {trigger ?? <MoreHorizontal className="h-5 w-5" aria-label="Actions" />}
       </button>
       {open && (
-        <div className={clsx('absolute z-30 mt-1 min-w-[12rem] rounded-xl border border-slate-200 bg-white py-1 shadow-lg', align === 'right' ? 'right-0' : 'left-0')} role="menu">
+        <div className={clsx('absolute z-30 mt-1 min-w-[12rem] rounded-xl border border-slate-200 bg-white py-1 shadow-lg', align === 'right' ? 'end-0' : 'start-0')} role="menu">
           {children}
           {visible.map((i) => (
             <button
@@ -37,7 +37,7 @@ export function Dropdown({ trigger, items, align = 'right', children }: { trigge
                 setOpen(false);
                 i.onClick();
               }}
-              className={clsx('flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-slate-50', i.danger ? 'text-red-600' : 'text-slate-700')}
+              className={clsx('flex w-full items-center gap-2 px-3 py-2 text-start text-sm hover:bg-slate-50', i.danger ? 'text-red-600' : 'text-slate-700')}
             >
               {i.icon}
               {i.label}
