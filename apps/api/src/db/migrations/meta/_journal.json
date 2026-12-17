@@ -134,6 +134,13 @@
       "when": 1797459000000,
       "tag": "0018_user_sort_order",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1797461000000,
+      "tag": "0020_cash_book",
+      "breakpoints": true
     }
   ]
 }
