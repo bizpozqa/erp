@@ -127,6 +127,13 @@
       "when": 1797458000000,
       "tag": "0017_favorite_services",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1797459000000,
+      "tag": "0018_user_sort_order",
+      "breakpoints": true
     }
   ]
 }

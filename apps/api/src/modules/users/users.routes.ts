@@ -24,6 +24,8 @@ import {
 
 const { users, userRoles, roles, userBranchAccess, branches, tenantSettings, loginHistory, subscriptionPlans } = schema;
 
+const userOrderSchema = z.object({ ids: z.array(z.string().uuid()).min(1).max(500) });
+
 const listQuery = paginationQuery.extend({
   roleId: z.string().uuid().optional(),
   branchId: z.string().uuid().optional(),
@@ -41,7 +43,7 @@ export default async function userRoutes(app: FastifyInstance) {
         q.roleId ? sql`exists (select 1 from user_roles r where r.user_id = ${users.id} and r.role_id = ${q.roleId})` : undefined,
         q.branchId ? sql`(${users.allBranches} or ${users.isOwner} or exists (select 1 from user_branch_access b where b.user_id = ${users.id} and b.branch_id = ${q.branchId}))` : undefined,
       );
-      const rows = await tx.select().from(users).where(where).orderBy(desc(users.isOwner), asc(users.fullName)).limit(q.pageSize).offset((q.page - 1) * q.pageSize);
+      const rows = await tx.select().from(users).where(where).orderBy(asc(users.sortOrder), asc(users.fullName)).limit(q.pageSize).offset((q.page - 1) * q.pageSize);
       const [{ total }] = await tx.select({ total: count() }).from(users).where(where);
       const ids = rows.map((r) => r.id);
       const roleRows = ids.length
@@ -60,6 +62,30 @@ export default async function userRoutes(app: FastifyInstance) {
         page: q.page,
         pageSize: q.pageSize,
       };
+    });
+  });
+
+  /**
+   * Staff order (drag and drop on Masters → Users). Takes the users in their new order and
+   * hands them the order slots they already hold between them, so a page or a branch can be
+   * rearranged without moving anyone outside it.
+   */
+  app.put('/order', { preHandler: [requirePermission(P.users.edit)] }, async (req) => {
+    const a = userCtx(req);
+    const { ids } = parse(userOrderSchema, req.body);
+    if (new Set(ids).size !== ids.length) throw badRequest('Each user can appear only once.');
+    return withTenant(a.tenantId, async (tx) => {
+      const rows = await tx.select({ id: users.id, sortOrder: users.sortOrder }).from(users).where(and(userScope(a), inArray(users.id, ids)));
+      if (rows.length !== ids.length) throw badRequest('Some of these users were not found. Reload the list and try again.');
+      const current = new Map(rows.map((r) => [r.id, r.sortOrder]));
+      let slots = ids.map((id) => current.get(id)!).sort((x, y) => x - y);
+      // Older rows can share a slot; spread them out so the new order sticks.
+      if (new Set(slots).size !== slots.length) slots = slots.map((s, i) => slots[0] + i);
+      for (const [i, id] of ids.entries()) {
+        if (current.get(id) !== slots[i]) await tx.update(users).set({ sortOrder: slots[i] }).where(eq(users.id, id));
+      }
+      await audit(tx, req, { action: 'user.reorder', entityType: 'user', summary: `Rearranged the order of ${ids.length} users` });
+      return { ok: true };
     });
   });
 
@@ -276,10 +302,13 @@ async function createUser(tx: Tx, req: FastifyRequest, a: TenantUserContext, bod
   if (!a.allBranches && !body.branchIds.length) throw forbidden('Assign the user to at least one of your branches.');
   const dup = await tx.select({ id: users.id }).from(users).where(and(eq(users.tenantId, a.tenantId), isNull(users.deletedAt), or(eq(users.username, body.username), eq(users.email, body.email))));
   if (dup.length) throw conflict('That username or email is already used in this company.');
+  // New users join the end of the staff order.
+  const [{ last }] = await tx.select({ last: sql<number>`coalesce(max(${users.sortOrder}), 0)` }).from(users).where(and(eq(users.tenantId, a.tenantId), isNull(users.deletedAt)));
   const [u] = await tx
     .insert(users)
     .values({
       tenantId: a.tenantId,
+      sortOrder: Number(last) + 1,
       fullName: body.fullName,
       username: body.username,
       email: body.email,
