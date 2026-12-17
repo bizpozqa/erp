@@ -24,6 +24,7 @@ import { ContactPage, FeaturesPage, HomePage, PricingPage } from './features/sit
 import { SignupPage, VerifyEmailPage } from './features/site/SignupPages';
 import { PosPage } from './features/pos/PosPage';
 import { ReportsPage } from './features/reports/ReportsPage';
+import { CashBookPage } from './features/cashbook/CashBookPage';
 import { AppsAdminPage } from './features/platform/AppsAdminPage';
 import { PlatformAuditPage } from './features/platform/PlatformAuditPage';
 import { PlatformDashboardPage } from './features/platform/PlatformDashboardPage';
@@ -151,6 +152,7 @@ export function App() {
         <Route path="reports/commission" element={<Guard perm={POS.reports}><ReportsPage tab="commission" /></Guard>} />
         <Route path="reports/shifts" element={<Guard perm={POS.reports}><ReportsPage tab="shifts" /></Guard>} />
         <Route path="reports/daily" element={<Guard perm={POS.reports}><ReportsPage tab="daily" /></Guard>} />
+        <Route path="cashbook" element={<Guard perm={POS.cashbook}><CashBookPage /></Guard>} />
         <Route path="settings/general" element={<Guard perm={P.settingsGeneral.view}><GeneralSettingsPage /></Guard>} />
         <Route path="settings/localization" element={<Guard perm={P.settingsLocalization.view}><LocalizationSettingsPage /></Guard>} />
         <Route path="settings/security" element={<Guard perm={P.settingsSecurity.view}><SecuritySettingsPage /></Guard>} />
