@@ -138,8 +138,15 @@
     {
       "idx": 19,
       "version": "7",
-      "when": 1797460000000,
-      "tag": "0019_tip_default",
+      "when": 1797461000000,
+      "tag": "0020_cash_book",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1797462000000,
+      "tag": "0021_tip_default",
       "breakpoints": true
     }
   ]
