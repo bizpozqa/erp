@@ -52,7 +52,7 @@ interface CommissionReport {
 
 const TABS: { key: Tab; label: string; hint: string }[] = [
   { key: 'sales', label: 'Sales Report', hint: 'Every bill by business day. A day runs from Day Open to Close, even past midnight.' },
-  { key: 'staff', label: 'Staff wise Sales Report', hint: 'Services and packages per staff member, tips they received, and what each cashier took.' },
+  { key: 'staff', label: 'Staff wise Sales Report', hint: 'Services and packages per staff member, the commission they earned and tips they received.' },
   { key: 'analysis', label: 'Sales Analysis', hint: 'Trends and what sells: by day, type, category, item, payment and hour.' },
   { key: 'commission', label: 'Staff Commission Report', hint: 'Every service a staff member did, after discount, with the commission they earned.' },
   { key: 'shifts', label: 'Shift Report', hint: 'Cashier shifts from Day Open to Close: what each one billed and the commission earned in it.' },
@@ -384,25 +384,6 @@ function StaffTab({ r, money }: TabProps) {
             ))}
           </Table>
         ) : <p className="p-5 text-sm text-slate-500">No services or packages in these days.</p>}
-      </Card>
-      <Card title="Cashiers" padded={false}>
-        <p className="px-4 pt-3 text-xs text-slate-500 sm:px-5">Bills each cashier took between Day Open and Close.</p>
-        <Table head={<>
-          <th className={th}>Cashier</th><th className={clsx(th, num)}>Days</th><th className={clsx(th, num)}>Bills</th><th className={clsx(th, num)}>Discount</th>
-          <th className={clsx(th, num)}>Net sales</th>{r.paymentTypes.map((p) => <th key={p.id} className={clsx(th, num)}>{p.name}</th>)}<th className={clsx(th, num)}>Tips</th>
-        </>}>
-          {r.cashiers.map((c) => (
-            <tr key={c.userId}>
-              <td className={clsx(td, 'font-medium')}>{c.name}</td>
-              <td className={clsx(td, num)}>{c.days}</td>
-              <td className={clsx(td, num)}>{c.bills}</td>
-              <td className={clsx(td, num)}>{money(c.discount)}</td>
-              <td className={clsx(td, num, 'font-semibold')}>{money(c.net)}</td>
-              {r.paymentTypes.map((p) => <td key={p.id} className={clsx(td, num)}>{money(c.payments[p.id] ?? 0)}</td>)}
-              <td className={clsx(td, num)}>{money(c.tips)}</td>
-            </tr>
-          ))}
-        </Table>
       </Card>
     </div>
   );
