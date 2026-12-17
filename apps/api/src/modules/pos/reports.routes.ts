@@ -160,13 +160,25 @@ export async function salesReport(a: TenantUserContext, input: unknown) {
       if (s.tipStaffUserId && Number(s.tip) > 0) staffRow(s.tipStaffUserId, s.tipStaffName ?? 'Staff').tips += Number(s.tip);
     }
 
+    // Daily Report: services and packages sold per business day (all lines, with or without staff).
+    const saleDay = new Map(sales.map((s) => [s.id, s.businessDate!]));
+    const dayCounts = new Map<string, { services: number; packages: number }>();
+    for (const i of items) {
+      if (i.kind !== 'service' && i.kind !== 'package') continue;
+      const d = saleDay.get(i.saleId);
+      if (!d) continue;
+      const c = dayCounts.get(d) ?? { services: 0, packages: 0 };
+      if (i.kind === 'service') c.services += Number(i.quantity); else c.packages += Number(i.quantity);
+      dayCounts.set(d, c);
+    }
+
     const sortByAmount = <T extends { amount: number }>(rows: T[]) => rows.sort((x, y) => y.amount - x.amount);
     const usedTypes = new Set(Object.keys(totals.payments));
     return {
       from, to, today, branchId: q.branchId ?? null,
       paymentTypes: [...paymentType.entries()].filter(([id]) => types.some((t) => t.id === id) || usedTypes.has(id)).map(([id, name]) => ({ id, name })),
       totals: { ...rounded(totals), averageBill: totals.bills ? cents(totals.net / totals.bills) : 0 },
-      days: [...byDay.entries()].map(([date, m]) => ({ date, ...rounded(m) })),
+      days: [...byDay.entries()].map(([date, m]) => ({ date, ...rounded(m), services: dayCounts.get(date)?.services ?? 0, packages: dayCounts.get(date)?.packages ?? 0 })),
       bills: sales.slice(-BILL_LIMIT).reverse().map((s) => ({
         id: s.id, invoiceNo: invoiceNo(s.number), businessDate: s.businessDate, createdAt: s.createdAt, time: s.localTime, branchName: s.branchName, cashierName: s.cashierName,
         paidBy: Object.keys(paidBy.get(s.id) ?? {}).map((k) => paymentType.get(k)).join(' + ') || s.paymentTypeName,

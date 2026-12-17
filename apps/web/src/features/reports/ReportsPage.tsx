@@ -1,5 +1,5 @@
 /**
- * Reports menu: Sales Report, Staff wise Sales Report and Sales Analysis. All three read one
+ * Reports menu. Sales Report, Staff wise Sales Report, Sales Analysis and Daily Report read one
  * API call (/api/pos/reports/sales) for the chosen business days and branch, kept in the URL
  * so switching tabs keeps the filters.
  */
@@ -13,13 +13,13 @@ import { api } from '../../lib/api';
 import { useTenantMe } from '../../lib/auth';
 import { exportRows, type SheetColumn } from '../../lib/excel';
 
-type Tab = 'sales' | 'staff' | 'analysis' | 'commission' | 'shifts';
+type Tab = 'sales' | 'staff' | 'analysis' | 'commission' | 'shifts' | 'daily';
 type Money = { bills: number; gross: number; discount: number; net: number; tips: number; collected: number; payments: Record<string, number> };
 interface Report {
   from: string; to: string; today: string; branchId: string | null;
   paymentTypes: { id: string; name: string }[];
   totals: Money & { averageBill: number };
-  days: (Money & { date: string })[];
+  days: (Money & { date: string; services: number; packages: number })[];
   bills: { id: string; invoiceNo: string; businessDate: string; createdAt: string; time: string; branchName: string; cashierName: string; paidBy: string; discount: number; tip: number; total: number }[];
   billsShown: number;
   staff: { userId: string; name: string; services: number; packages: number; products: number; bills: number; amount: number; commission: number; tips: number }[];
@@ -56,6 +56,7 @@ const TABS: { key: Tab; label: string; hint: string }[] = [
   { key: 'analysis', label: 'Sales Analysis', hint: 'Trends and what sells: by day, type, category, item, payment and hour.' },
   { key: 'commission', label: 'Staff Commission Report', hint: 'Every service a staff member did, after discount, with the commission they earned.' },
   { key: 'shifts', label: 'Shift Report', hint: 'Cashier shifts from Day Open to Close: what each one billed and the commission earned in it.' },
+  { key: 'daily', label: 'Daily Report', hint: 'One row per business day: what was sold, how it was paid, and the net income after tips.' },
 ];
 
 // ---- dates ------------------------------------------------------------------------------------
@@ -156,6 +157,14 @@ export function ReportsPage({ tab }: { tab: Tab }) {
         { key: 'name', title: 'Staff', width: 24 }, { key: 'services', title: 'Services' }, { key: 'packages', title: 'Packages' },
         { key: 'bills', title: 'Bills' }, { key: 'amount', title: 'Sales' }, { key: 'commission', title: 'Commission' }, { key: 'tips', title: 'Tips' },
       ], r.staff, name);
+    } else if (tab === 'daily') {
+      const rows = [...r.days].reverse().map((d) => withPay({ ...dailyRow(d), date: d.date }));
+      if (r.days.length > 1) rows.push(withPay({ ...dailyRow({ ...r.totals, services: sum(r.days, 'services'), packages: sum(r.days, 'packages') }), date: 'Total' }));
+      await exportRows([
+        { key: 'date', title: 'Date', width: 14 }, { key: 'services', title: 'Service Count' }, { key: 'packages', title: 'Package' }, { key: 'bills', title: 'Bill Count' },
+        { key: 'sales', title: 'Sales' }, { key: 'discount', title: 'Discount' }, { key: 'netSales', title: 'Net sales' }, ...payCols,
+        { key: 'tips', title: 'Tips' }, { key: 'netIncome', title: 'Net Income' },
+      ], rows, name);
     } else if (tab === 'analysis') {
       await exportRows([
         { key: 'name', title: 'Item', width: 28 }, { key: 'kind', title: 'Type' }, { key: 'quantity', title: 'Quantity' }, { key: 'amount', title: 'Amount' },
@@ -254,6 +263,15 @@ export function ReportsPage({ tab }: { tab: Tab }) {
         cq.isLoading ? <Spinner /> : cq.isError ? <ErrorState error={cq.error} onRetry={() => cq.refetch()} /> : cq.data && <CommissionTab r={cq.data} money={money} onInvoice={setInvoiceId} />
       ) : q.isLoading ? <Spinner /> : q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} /> : r && (
         <>
+          {tab === 'daily' ? (
+          <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-5">
+            <Kpi label="Net sales" value={money(dailyRow({ ...r.totals, services: 0, packages: 0 }).netSales)} hint={`${r.totals.bills} bill${r.totals.bills === 1 ? '' : 's'}`} />
+            <Kpi label="Discount" value={money(r.totals.discount)} hint="given at checkout" />
+            <Kpi label="Tips" value={money(r.totals.tips)} hint="paid on top, for staff" />
+            <Kpi label="Net Income" value={money(r.totals.net)} hint="net sales − tips" />
+            <Kpi label="Services" value={String(sum(r.days, 'services'))} hint={`${sum(r.days, 'packages')} package${sum(r.days, 'packages') === 1 ? '' : 's'}`} />
+          </div>
+          ) : (
           <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-5">
             <Kpi label="Net sales" value={money(r.totals.net)} hint={`${r.totals.bills} bill${r.totals.bills === 1 ? '' : 's'}`} />
             <Kpi label="Discount" value={money(r.totals.discount)} hint="given at checkout" />
@@ -261,9 +279,10 @@ export function ReportsPage({ tab }: { tab: Tab }) {
             <Kpi label="Tips" value={money(r.totals.tips)} hint="paid on top, for staff" />
             <Kpi label="Collected" value={money(r.totals.collected)} hint="all payments, change given back" />
           </div>
+          )}
           {!r.totals.bills ? (
             <Card><EmptyState title="No sales in these days" description="Pick other dates or another branch." /></Card>
-          ) : tab === 'sales' ? <SalesTab r={r} money={money} onInvoice={setInvoiceId} /> : tab === 'staff' ? <StaffTab r={r} money={money} /> : <AnalysisTab r={r} money={money} />}
+          ) : tab === 'sales' ? <SalesTab r={r} money={money} onInvoice={setInvoiceId} /> : tab === 'staff' ? <StaffTab r={r} money={money} /> : tab === 'daily' ? <DailyTab r={r} money={money} /> : <AnalysisTab r={r} money={money} />}
         </>
       )}
       <InvoiceModal id={invoiceId} money={money} onClose={() => setInvoiceId(null)} />
@@ -300,6 +319,54 @@ function Table({ head, children, foot }: { head: ReactNode; children: ReactNode;
 }
 
 type TabProps = { r: Report; money: (v: number) => string };
+
+/**
+ * Daily Report figures. Tips are paid on top of the bill, so here Sales and Net sales include them
+ * (Net sales = what was paid in Cash, Card, Fawran…) and Net Income = Net sales − Tips.
+ */
+type DayIn = Money & { services: number; packages: number };
+const round2 = (n: number) => Math.round(n * 100) / 100;
+function dailyRow(m: DayIn) {
+  return { ...m, sales: round2(m.gross + m.tips), netSales: round2(m.net + m.tips), netIncome: m.net };
+}
+const sum = (days: Report['days'], k: 'services' | 'packages') => days.reduce((n, d) => n + d[k], 0);
+
+function DailyTab({ r, money }: TabProps) {
+  const inc = 'bg-emerald-50 text-emerald-700';
+  const row = (label: ReactNode, m: DayIn) => {
+    const d = dailyRow(m);
+    return (
+      <>
+        <td className={td}>{label}</td>
+        <td className={clsx(td, num)}>{d.services}</td>
+        <td className={clsx(td, num)}>{d.packages}</td>
+        <td className={clsx(td, num)}>{d.bills}</td>
+        <td className={clsx(td, num)}>{money(d.sales)}</td>
+        <td className={clsx(td, num)}>{money(d.discount)}</td>
+        <td className={clsx(td, num, 'font-semibold')}>{money(d.netSales)}</td>
+        {r.paymentTypes.map((p) => <td key={p.id} className={clsx(td, num)}>{money(d.payments[p.id] ?? 0)}</td>)}
+        <td className={clsx(td, num)}>{money(d.tips)}</td>
+        <td className={clsx(td, num, 'font-semibold', inc)}>{money(d.netIncome)}</td>
+      </>
+    );
+  };
+  return (
+    <Card title="By business day" padded={false}>
+      <p className="px-4 pt-3 text-xs text-slate-500 sm:px-5">A business day runs from Day Open to Close, even past midnight. Net Income = Net sales − Tips.</p>
+      <Table
+        head={<>
+          <th className={th}>Date</th><th className={clsx(th, num)}>Service Count</th><th className={clsx(th, num)}>Package</th><th className={clsx(th, num)}>Bill Count</th>
+          <th className={clsx(th, num)}>Sales</th><th className={clsx(th, num)}>Discount</th><th className={clsx(th, num)}>Net sales</th>
+          {r.paymentTypes.map((p) => <th key={p.id} className={clsx(th, num)}>{p.name}</th>)}
+          <th className={clsx(th, num)}>Tips</th><th className={clsx(th, num, 'text-emerald-700')}>Net Income</th>
+        </>}
+        foot={r.days.length > 1 ? <tr>{row('Total', { ...r.totals, services: sum(r.days, 'services'), packages: sum(r.days, 'packages') })}</tr> : undefined}
+      >
+        {[...r.days].reverse().map((d) => <tr key={d.date}>{row(fmtDay(d.date), d)}</tr>)}
+      </Table>
+    </Card>
+  );
+}
 
 function SalesTab({ r, money, onInvoice }: TabProps & { onInvoice: (id: string) => void }) {
   const payCells = (m: Money) => r.paymentTypes.map((p) => <td key={p.id} className={clsx(td, num)}>{money(m.payments[p.id] ?? 0)}</td>);
