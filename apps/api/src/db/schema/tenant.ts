@@ -43,6 +43,8 @@ export const tenantSettings = pgTable('tenant_settings', {
   timeFormat: text('time_format').notNull().default('24h'),
   weekStart: text('week_start').notNull().default('monday'),
   defaultPageSize: integer('default_page_size').notNull().default(20),
+  /** Who a POS tip goes to by default: 'shared' (all staff) or 'logged' (the signed-in staff member). */
+  tipDefault: text('tip_default').notNull().default('shared'),
   language: text('language').notNull().default('en'),
   numberFormat: text('number_format').notNull().default('1,234.56'),
   passwordMinLength: integer('password_min_length').notNull().default(8),

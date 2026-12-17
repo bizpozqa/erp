@@ -8,8 +8,10 @@ import { useAuth } from '../../lib/auth';
 import { useForm } from '../../lib/form';
 import { CURRENCIES, TIMEZONES } from '../../lib/options';
 
-function SettingsForm<T extends Record<string, any>>({ section, title, description, editPerm, initial, children }: {
+function SettingsForm<T extends Record<string, any>>({ section, title, description, editPerm, initial, children, cards }: {
   section: string; title: string; description: string; editPerm: string; initial: T;
+  /** The children draw their own cards; the Save button goes under them. */
+  cards?: boolean;
   children: (f: ReturnType<typeof useForm<T>>, disabled: boolean) => ReactNode;
 }) {
   const { can, refresh } = useAuth();
@@ -31,26 +33,49 @@ function SettingsForm<T extends Record<string, any>>({ section, title, descripti
   return (
     <div className="max-w-2xl">
       <PageHeader title={title} description={description} />
-      <Card>
+      {cards ? (
         <form onSubmit={save} className="space-y-4">
           {children(f, disabled)}
           {!disabled && <Button type="submit" loading={f.submitting}>Save settings</Button>}
         </form>
-      </Card>
+      ) : (
+        <Card>
+          <form onSubmit={save} className="space-y-4">
+            {children(f, disabled)}
+            {!disabled && <Button type="submit" loading={f.submitting}>Save settings</Button>}
+          </form>
+        </Card>
+      )}
     </div>
   );
 }
 
 export function GeneralSettingsPage() {
   return (
-    <SettingsForm section="general" title="General settings" description="Display preferences for everyone in your company." editPerm={P.settingsGeneral.edit} initial={{ dateFormat: 'DD/MM/YYYY', timeFormat: '24h', weekStart: 'monday', defaultPageSize: '20' }}>
+    <SettingsForm cards section="general" title="General settings" description="Display preferences for everyone in your company." editPerm={P.settingsGeneral.edit} initial={{ dateFormat: 'DD/MM/YYYY', timeFormat: '24h', weekStart: 'monday', defaultPageSize: '20', tipDefault: 'shared' }}>
       {(f, d) => (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <Field label="Date format"><Select {...f.bind('dateFormat')} disabled={d}><option>DD/MM/YYYY</option><option>MM/DD/YYYY</option><option>YYYY-MM-DD</option></Select></Field>
-          <Field label="Time format"><Select {...f.bind('timeFormat')} disabled={d}><option value="24h">24-hour</option><option value="12h">12-hour</option></Select></Field>
-          <Field label="Week starts on"><Select {...f.bind('weekStart')} disabled={d}><option value="monday">Monday</option><option value="sunday">Sunday</option><option value="saturday">Saturday</option></Select></Field>
-          <Field label="Rows per page"><Select value={String(f.values.defaultPageSize)} onChange={(e) => f.set('defaultPageSize', e.target.value)} disabled={d}>{[10, 20, 50, 100].map((n) => <option key={n} value={n}>{n}</option>)}</Select></Field>
-        </div>
+        <>
+          <Card>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <Field label="Date format"><Select {...f.bind('dateFormat')} disabled={d}><option>DD/MM/YYYY</option><option>MM/DD/YYYY</option><option>YYYY-MM-DD</option></Select></Field>
+              <Field label="Time format"><Select {...f.bind('timeFormat')} disabled={d}><option value="24h">24-hour</option><option value="12h">12-hour</option></Select></Field>
+              <Field label="Week starts on"><Select {...f.bind('weekStart')} disabled={d}><option value="monday">Monday</option><option value="sunday">Sunday</option><option value="saturday">Saturday</option></Select></Field>
+              <Field label="Rows per page"><Select value={String(f.values.defaultPageSize)} onChange={(e) => f.set('defaultPageSize', e.target.value)} disabled={d}>{[10, 20, 50, 100].map((n) => <option key={n} value={n}>{n}</option>)}</Select></Field>
+            </div>
+          </Card>
+          <Card>
+            <h2 className="mb-1 text-base font-semibold text-slate-900">Tips settings</h2>
+            <p className="mb-4 text-sm text-slate-500">Who a tip goes to when the cashier adds one on POS Billing. The cashier can still change it on each bill.</p>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <Field label="Tips type by default">
+                <Select {...f.bind('tipDefault')} disabled={d}>
+                  <option value="shared">Share to all</option>
+                  <option value="logged">Logged staff</option>
+                </Select>
+              </Field>
+            </div>
+          </Card>
+        </>
       )}
     </SettingsForm>
   );
