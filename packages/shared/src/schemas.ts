@@ -145,6 +145,7 @@ export const generalSettingsSchema = z.object({
   timeFormat: z.enum(['12h', '24h']),
   weekStart: z.enum(['sunday', 'monday', 'saturday']),
   defaultPageSize: z.coerce.number().int().min(10).max(100),
+  tipDefault: z.enum(['shared', 'logged']).default('shared'),
 });
 export const localizationSettingsSchema = z.object({
   language: z.string().min(2).max(10),

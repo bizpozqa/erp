@@ -18,7 +18,7 @@ type Kind = 'product' | 'service' | 'package';
 interface Item { id: string; kind: Kind; code: string; name: string; price: string; openPrice: boolean; favorite: boolean; barcode: string | null; category: string | null; stock: number | null; sold10: number }
 interface PayType { id: string; name: string; code: string; method: string; requiresReference: boolean }
 interface Staff { id: string; fullName: string }
-interface Catalog { items: Item[]; paymentTypes: PayType[]; staff: Staff[]; canDiscount: boolean; defaultStaffId: string | null }
+interface Catalog { items: Item[]; paymentTypes: PayType[]; staff: Staff[]; canDiscount: boolean; defaultStaffId: string | null; tipStaffId: string | null }
 /** price: the unit price on the bill as typed (only Open price items can change it). */
 interface Line { key: number; item: Item; qty: number; staff: Staff | null; price: string }
 const unitOf = (l: Line) => { const n = Number(l.price); return l.price.trim() !== '' && Number.isFinite(n) && n >= 0 ? cents(n) : NaN; };
@@ -434,7 +434,7 @@ function CheckoutModal({ cart, customer, subtotal, catalog, fmt, onClose, onDone
   const [tipOn, setTipOn] = useState(false);
   const [tip, setTip] = useState('');
   const [tipNote, setTipNote] = useState(0);
-  const [tipStaff, setTipStaff] = useState('');
+  const [tipStaff, setTipStaff] = useState(catalog.tipStaffId ?? '');
   const firstCash = catalog.paymentTypes.find((p) => p.method === 'cash') ?? catalog.paymentTypes[0];
   const [lines, setLines] = useState<PayLine[]>(firstCash ? [{ key: nextKey++, typeId: firstCash.id, amount: '', reference: '' }] : []);
   const [error, setError] = useState('');
@@ -522,7 +522,7 @@ function CheckoutModal({ cart, customer, subtotal, catalog, fmt, onClose, onDone
           <div className="space-y-2.5 rounded-xl border border-amber-200 bg-amber-50 p-3">
             <div className="flex items-center justify-between">
               <span className="inline-flex items-center gap-2 font-semibold text-amber-700"><HandCoins className="h-[18px] w-[18px]" /> Tip</span>
-              <button type="button" onClick={() => { setTipOn(false); setTip(''); setTipNote(0); setTipStaff(''); }} className="text-sm font-medium text-red-700 hover:underline">Remove tip</button>
+              <button type="button" onClick={() => { setTipOn(false); setTip(''); setTipNote(0); setTipStaff(catalog.tipStaffId ?? ''); }} className="text-sm font-medium text-red-700 hover:underline">Remove tip</button>
             </div>
             <div className="grid grid-cols-5 gap-2" role="group" aria-label="Quick tip amounts">
               {TIP_NOTES.map((n) => (

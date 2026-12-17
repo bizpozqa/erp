@@ -192,10 +192,14 @@ export default async function posRoutes(app: FastifyInstance) {
         .where(and(eq(paymentTypes.tenantId, a.tenantId), isNull(paymentTypes.deletedAt), eq(paymentTypes.status, 'active')))
         .orderBy(asc(paymentTypes.sortOrder), asc(paymentTypes.name));
       const staff = await staffOfBranch(tx, a, branchId);
+      // Settings → General → Tips settings: who a new tip goes to before the cashier changes it.
+      const [ts] = await tx.select({ tipDefault: schema.tenantSettings.tipDefault }).from(schema.tenantSettings).where(eq(schema.tenantSettings.tenantId, a.tenantId));
+      const tipStaffId = ts?.tipDefault === 'logged' && staff.some((s) => s.id === a.userId) ? a.userId : null;
       return {
         items: items.map((i) => ({ ...i, sold10: Number(i.sold10), stock: i.kind === 'product' && i.stock !== null ? Number(i.stock) : null })),
         paymentTypes: pay, staff, canDiscount: a.permissions.has(POS.discount),
         // Cashiers (users who work in shifts) do the services they bill, so the till skips the staff picker for them.
+        tipStaffId,
         defaultStaffId: needsShift(a) && staff.some((s) => s.id === a.userId) ? a.userId : null,
       };
     });
