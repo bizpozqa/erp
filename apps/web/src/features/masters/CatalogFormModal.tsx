@@ -1,11 +1,13 @@
 import { parseComponents } from '@biz/shared';
+import { Star } from 'lucide-react';
 import { useEffect } from 'react';
+import clsx from 'clsx';
 import { Button, Field, Input, Modal, Select, Textarea } from '../../components/ui';
 import { api } from '../../lib/api';
 import { useForm } from '../../lib/form';
 import type { CatalogConfig, CatalogRow, FieldKey } from './catalogConfig';
 
-const empty = { code: '', name: '', categoryId: '', unit: '', price: '', cost: '', taxRate: '', barcode: '', durationMinutes: '', validityDays: '', commissionType: 'percent', commissionValue: '', openPrice: 'inactive', components: '', description: '', status: 'active', stock: '' };
+const empty = { code: '', name: '', categoryId: '', unit: '', price: '', cost: '', taxRate: '', barcode: '', durationMinutes: '', validityDays: '', commissionType: 'percent', commissionValue: '', openPrice: 'inactive', favorite: 'no', components: '', description: '', status: 'active', stock: '' };
 type Values = typeof empty;
 
 export function CatalogFormModal({ open, onClose, onSaved, item, config, categories, branchName, currency }: {
@@ -26,6 +28,7 @@ export function CatalogFormModal({ open, onClose, onSaved, item, config, categor
       v[k] = raw === null || raw === undefined ? '' : String(raw);
     }
     v.openPrice = item.openPrice ? 'active' : 'inactive';
+    v.favorite = item.favorite ? 'yes' : 'no';
     if (!v.commissionType) v.commissionType = 'percent';
     f.setValues(v);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -97,6 +100,19 @@ export function CatalogFormModal({ open, onClose, onSaved, item, config, categor
             <Select {...f.bind('openPrice')}><option value="inactive">Inactive</option><option value="active">Active</option></Select>
           </Field>
         );
+      case 'favorite': {
+        const on = f.values.favorite === 'yes';
+        return (
+          <Field key={k} label="Favorite" help={on ? 'Shown first on POS Billing, in its own colour.' : 'Mark it to show it first on POS Billing.'}>
+            <button type="button" aria-pressed={on} onClick={() => f.set('favorite', on ? 'no' : 'yes')}
+              className={clsx('flex h-10 w-full items-center justify-center gap-2 rounded-lg border px-3 text-sm font-semibold transition',
+                on ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50')}>
+              <Star className={clsx('h-4 w-4', on ? 'fill-amber-400 text-amber-500' : 'text-slate-400')} />
+              {on ? 'Favorite' : 'Add to favorites'}
+            </button>
+          </Field>
+        );
+      }
       case 'validityDays':
         return <Field key={k} label="Validity (days)" error={f.errors.validityDays}><Input {...f.bind('validityDays')} type="number" min="0" step="1" /></Field>;
       case 'components':

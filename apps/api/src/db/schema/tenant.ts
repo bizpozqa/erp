@@ -253,6 +253,8 @@ export const catalogItems = pgTable('catalog_items', {
   commissionValue: numeric('commission_value', { precision: 14, scale: 2 }),
   /** Services: the cashier may change the unit price on the bill. */
   openPrice: boolean('open_price').notNull().default(false),
+  /** Services: favorites come first on POS Billing and in the services list. */
+  favorite: boolean('favorite').notNull().default(false),
   status: text('status').notNull().default('active'),
   createdAt: createdAt(),
   updatedAt: updatedAt(),

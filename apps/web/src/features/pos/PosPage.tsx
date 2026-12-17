@@ -6,7 +6,7 @@
 import { POS } from '@biz/shared';
 import { useQuery } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { CheckCircle2, HandCoins, Minus, Phone, Plus, Printer, Search, ShoppingCart, UserPlus, UserRound, X } from 'lucide-react';
+import { CheckCircle2, HandCoins, Star, Minus, Phone, Plus, Printer, Search, ShoppingCart, UserPlus, UserRound, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, Button, EmptyState, ErrorState, Field, Forbidden, Input, Modal, Select, Spinner, toast } from '../../components/ui';
 import { useDebounced } from '../../lib/hooks';
@@ -15,7 +15,7 @@ import { DayOpenScreen, useShift } from './Shift';
 import { useAuth, useTenantMe } from '../../lib/auth';
 
 type Kind = 'product' | 'service' | 'package';
-interface Item { id: string; kind: Kind; code: string; name: string; price: string; openPrice: boolean; barcode: string | null; category: string | null; stock: number | null; sold10: number }
+interface Item { id: string; kind: Kind; code: string; name: string; price: string; openPrice: boolean; favorite: boolean; barcode: string | null; category: string | null; stock: number | null; sold10: number }
 interface PayType { id: string; name: string; code: string; method: string; requiresReference: boolean }
 interface Staff { id: string; fullName: string }
 interface Catalog { items: Item[]; paymentTypes: PayType[]; staff: Staff[]; canDiscount: boolean; defaultStaffId: string | null }
@@ -130,8 +130,12 @@ export function PosPage() {
           <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-[repeat(auto-fill,minmax(150px,1fr))]">
             {shown.map((i) => (
               <button key={i.id} type="button" onClick={() => tap(i)} aria-label={`Add ${i.name}`}
-                className="flex min-h-[120px] flex-col gap-1.5 rounded-xl border border-slate-200 bg-white p-3 text-left transition hover:border-brand-200 hover:shadow-md active:scale-[.98]">
-                <span className={clsx('self-start rounded-full px-2 py-0.5 text-[11px] font-semibold', KIND[i.kind].cls)}>{KIND[i.kind].label}</span>
+                className={clsx('flex min-h-[120px] flex-col gap-1.5 rounded-xl border p-3 text-left transition hover:shadow-md active:scale-[.98]',
+                  i.favorite ? 'border-amber-300 bg-amber-50 hover:border-amber-400' : 'border-slate-200 bg-white hover:border-brand-200')}>
+                <span className="flex items-center justify-between gap-1">
+                  <span className={clsx('rounded-full px-2 py-0.5 text-[11px] font-semibold', KIND[i.kind].cls)}>{KIND[i.kind].label}</span>
+                  {i.favorite && <Star className="h-4 w-4 fill-amber-400 text-amber-500" aria-label="Favorite" />}
+                </span>
                 <span className="text-sm font-semibold leading-snug text-slate-900">{i.name}</span>
                 <span className="text-xs text-slate-500">{i.code}{i.category ? ` · ${i.category}` : ''}</span>
                 <span className="mt-auto flex flex-wrap items-center justify-between gap-1.5">

@@ -173,7 +173,7 @@ export default async function posRoutes(app: FastifyInstance) {
         .as('sold');
       const items = await tx
         .select({
-          id: catalogItems.id, kind: catalogItems.kind, code: catalogItems.code, name: catalogItems.name, price: catalogItems.price, openPrice: catalogItems.openPrice,
+          id: catalogItems.id, kind: catalogItems.kind, code: catalogItems.code, name: catalogItems.name, price: catalogItems.price, openPrice: catalogItems.openPrice, favorite: catalogItems.favorite,
           barcode: catalogItems.barcode, categoryId: catalogItems.categoryId, category: categories.name,
           // Stock in this branch; null when the product's stock is not tracked.
           stock: sql<string | null>`${itemStock.quantity}`,
@@ -184,7 +184,8 @@ export default async function posRoutes(app: FastifyInstance) {
         .leftJoin(itemStock, and(eq(itemStock.itemId, catalogItems.id), eq(itemStock.branchId, branchId)))
         .leftJoin(sold, eq(sold.itemId, catalogItems.id))
         .where(and(eq(catalogItems.tenantId, a.tenantId), isNull(catalogItems.deletedAt), eq(catalogItems.status, 'active')))
-        .orderBy(sql`coalesce(${sold.qty}, 0) desc`, asc(catalogItems.name));
+        // Favorites first, then the best sellers.
+        .orderBy(desc(catalogItems.favorite), sql`coalesce(${sold.qty}, 0) desc`, asc(catalogItems.name));
       const pay = await tx
         .select({ id: paymentTypes.id, name: paymentTypes.name, code: paymentTypes.code, method: paymentTypes.method, requiresReference: paymentTypes.requiresReference })
         .from(paymentTypes)
