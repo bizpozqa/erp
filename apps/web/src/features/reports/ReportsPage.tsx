@@ -22,7 +22,7 @@ interface Report {
   days: (Money & { date: string })[];
   bills: { id: string; invoiceNo: string; businessDate: string; createdAt: string; time: string; branchName: string; cashierName: string; paidBy: string; discount: number; tip: number; total: number }[];
   billsShown: number;
-  staff: { userId: string; name: string; services: number; packages: number; products: number; bills: number; amount: number; tips: number }[];
+  staff: { userId: string; name: string; services: number; packages: number; products: number; bills: number; amount: number; commission: number; tips: number }[];
   cashiers: (Money & { userId: string; name: string; days: number })[];
   byType: { kind: string; quantity: number; amount: number }[];
   byCategory: { name: string; quantity: number; amount: number }[];
@@ -154,7 +154,7 @@ export function ReportsPage({ tab }: { tab: Tab }) {
     if (tab === 'staff') {
       await exportRows([
         { key: 'name', title: 'Staff', width: 24 }, { key: 'services', title: 'Services' }, { key: 'packages', title: 'Packages' },
-        { key: 'bills', title: 'Bills' }, { key: 'amount', title: 'Sales' }, { key: 'tips', title: 'Tips' },
+        { key: 'bills', title: 'Bills' }, { key: 'amount', title: 'Sales' }, { key: 'commission', title: 'Commission' }, { key: 'tips', title: 'Tips' },
       ], r.staff, name);
     } else if (tab === 'analysis') {
       await exportRows([
@@ -359,11 +359,11 @@ function StaffTab({ r, money }: TabProps) {
   return (
     <div className="space-y-4">
       <Card title="Service staff" padded={false}>
-        <p className="px-4 pt-3 text-xs text-slate-500 sm:px-5">Services and packages done by each staff member (the staff chosen on the bill), and tips given to them.</p>
+        <p className="px-4 pt-3 text-xs text-slate-500 sm:px-5">Services and packages done by each staff member (the staff chosen on the bill), the commission they earned, and tips given to them.</p>
         {r.staff.length ? (
           <Table head={<>
             <th className={th}>Staff</th><th className={clsx(th, num)}>Services</th><th className={clsx(th, num)}>Packages</th><th className={clsx(th, num)}>Bills</th>
-            <th className={clsx(th, num)}>Sales</th><th className={clsx(th, num)}>Tips</th><th className={clsx(th, num)}>Share</th>
+            <th className={clsx(th, num)}>Sales</th><th className={clsx(th, num)}>Commission</th><th className={clsx(th, num)}>Tips</th><th className={clsx(th, num)}>Share</th>
           </>}>
             {r.staff.map((s) => (
               <tr key={s.userId}>
@@ -372,6 +372,7 @@ function StaffTab({ r, money }: TabProps) {
                 <td className={clsx(td, num)}>{s.packages}</td>
                 <td className={clsx(td, num)}>{s.bills}</td>
                 <td className={clsx(td, num, 'font-semibold')}>{money(s.amount)}</td>
+                <td className={clsx(td, num)}>{money(s.commission)}</td>
                 <td className={clsx(td, num)}>{money(s.tips)}</td>
                 <td className={clsx(td, 'w-48')}>
                   <div className="flex items-center justify-end gap-2">
