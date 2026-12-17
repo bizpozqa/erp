@@ -1,6 +1,6 @@
 /** One master-data tab (Products, Services or Packages): search, filters, checkboxes, bulk delete, Excel. */
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Download, Plus, Trash2, Upload } from 'lucide-react';
+import { Download, Plus, Star, Trash2, Upload } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import {
   Button, Card, DataTable, Dropdown, EmptyState, FilterSelect, Pagination, SelectionBar, StatusBadge, Toolbar, toast, useConfirm,
@@ -88,6 +88,7 @@ export function CatalogTab({ config }: { config: CatalogConfig }) {
         commissionType: r.commissionType === 'percent' ? 'Percent' : r.commissionType === 'amount' ? 'Value' : null,
         commissionValue: r.commissionValue === null ? null : Number(r.commissionValue),
         openPrice: r.openPrice ? 'Yes' : 'No',
+        favorite: r.favorite ? 'Yes' : 'No',
       }));
       await exportRows(config.sheet, rows, `${config.title.toLowerCase()}-${new Date().toISOString().slice(0, 10)}.xlsx`);
     } catch {
@@ -140,7 +141,7 @@ export function CatalogTab({ config }: { config: CatalogConfig }) {
           }
           columns={[
             { key: 'code', header: config.codeLabel, cell: (r) => <span className="font-mono text-xs text-slate-600">{r.code}</span> },
-            { key: 'name', header: 'Name', cell: (r) => <div className="max-w-[16rem]"><p className="truncate font-medium text-slate-800">{r.name}</p>{r.barcode && <p className="truncate text-xs text-slate-500">{r.barcode}</p>}</div> },
+            { key: 'name', header: 'Name', cell: (r) => <div className="max-w-[16rem]"><p className="flex items-center gap-1.5 font-medium text-slate-800">{r.favorite && <Star className="h-4 w-4 shrink-0 fill-amber-400 text-amber-400" aria-label="Favorite" />}<span className="truncate">{r.name}</span></p>{r.barcode && <p className="truncate text-xs text-slate-500">{r.barcode}</p>}</div> },
             { key: 'category', header: 'Category', hideOnMobile: true, cell: (r) => r.category ?? <span className="text-slate-400">—</span> },
             { key: 'extra', header: extra.header, hideOnMobile: true, cell: extra.cell },
             ...(config.kind === 'service' ? [{

@@ -22,6 +22,8 @@ export interface CatalogRow {
   commissionValue: string | null;
   /** Services: the cashier may change the unit price on the bill. */
   openPrice: boolean;
+  /** Services: favorites come first on POS Billing and in the list. */
+  favorite: boolean;
   status: string;
   /** Products: stock in the current branch; null = not tracked. */
   stock?: number | null;
@@ -29,7 +31,7 @@ export interface CatalogRow {
   components?: { code: string; name: string; quantity: string }[];
 }
 
-export type FieldKey = 'code' | 'name' | 'categoryId' | 'unit' | 'price' | 'cost' | 'taxRate' | 'barcode' | 'durationMinutes' | 'validityDays' | 'commission' | 'openPrice' | 'components' | 'description' | 'status' | 'stock';
+export type FieldKey = 'code' | 'name' | 'categoryId' | 'unit' | 'price' | 'cost' | 'taxRate' | 'barcode' | 'durationMinutes' | 'validityDays' | 'commission' | 'openPrice' | 'favorite' | 'components' | 'description' | 'status' | 'stock';
 
 export interface CatalogConfig {
   kind: CatalogKind;
@@ -84,11 +86,11 @@ export const CATALOG: Record<CatalogKind, CatalogConfig> = {
     codeLabel: 'Code',
     perms: P.services,
     searchHint: 'Search code, name or category',
-    fields: ['code', 'name', 'categoryId', 'durationMinutes', 'price', 'cost', 'commission', 'taxRate', 'openPrice', 'status', 'description'],
+    fields: ['code', 'name', 'categoryId', 'durationMinutes', 'price', 'cost', 'commission', 'taxRate', 'openPrice', 'status', 'favorite', 'description'],
     sheet: [
       sc.code, sc.name, sc.category, { key: 'durationMinutes', title: 'Duration (minutes)', width: 12 }, sc.price, sc.cost,
       { key: 'commissionType', title: 'Commission type', width: 14, hint: 'Percent or Value' }, { key: 'commissionValue', title: 'Commission', width: 12 },
-      sc.taxRate, { key: 'openPrice', title: 'Open price', width: 11, hint: 'Yes or No' }, sc.description, sc.status,
+      sc.taxRate, { key: 'openPrice', title: 'Open price', width: 11, hint: 'Yes or No' }, { key: 'favorite', title: 'Favorite', width: 10, hint: 'Yes or No' }, sc.description, sc.status,
     ],
     examples: [
       { code: 'SV01', name: 'On-site installation', category: 'Installation', durationMinutes: 120, price: 250, commissionType: 'Percent', commissionValue: 10, status: 'Active' },

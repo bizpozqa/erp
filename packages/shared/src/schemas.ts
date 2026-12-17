@@ -243,6 +243,16 @@ export const catalogItemSchema = z.object({
     if (v === undefined || v === null) return false;
     return v;
   }, z.boolean({ error: 'Use Yes or No' })).optional().transform((v) => v ?? false),
+  /** Services: favorites come first (with their own card colour) on POS Billing and in the services list. */
+  favorite: z.preprocess((v) => {
+    if (typeof v === 'string') {
+      const t = v.trim().toLowerCase();
+      if (['yes', 'y', 'true', '1', 'active', 'on'].includes(t)) return true;
+      if (['no', 'n', 'false', '0', '', 'inactive', 'off'].includes(t)) return false;
+    }
+    if (v === undefined || v === null) return false;
+    return v;
+  }, z.boolean({ error: 'Use Yes or No' })).optional().transform((v) => v ?? false),
   status: z.enum(['active', 'inactive']).default('active'),
   components: z.array(packageComponentSchema).max(200).default([]),
   /**

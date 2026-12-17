@@ -120,6 +120,13 @@
       "when": 1797457000000,
       "tag": "0016_open_price",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1797458000000,
+      "tag": "0017_favorite_services",
+      "breakpoints": true
     }
   ]
 }

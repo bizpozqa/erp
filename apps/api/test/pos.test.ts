@@ -298,3 +298,24 @@ describe('Open price', () => {
     expect(off.json().openPrice).toBe(false);
   });
 });
+
+describe('Favorite services', () => {
+  it('puts favorite services first on POS Billing and in the services list', async () => {
+    const created = await owner.post('/api/services', { code: 'ZZFAV', name: 'Zz favorite service', price: 30, favorite: 'yes' });
+    expect(created.statusCode).toBe(201);
+    expect(created.json().favorite).toBe(true);
+    // Products are never favorites.
+    const prod = await owner.post('/api/products', { code: 'FAVP', name: 'Product', price: 10, favorite: true });
+    expect(prod.json().favorite).toBe(false);
+
+    const cat = (await owner.get('/api/pos/catalog')).json();
+    expect(cat.items[0]).toMatchObject({ code: 'ZZFAV', favorite: true });
+    const list = (await owner.get('/api/services')).json();
+    expect(list.items[0]).toMatchObject({ code: 'ZZFAV', favorite: true });
+
+    const id = created.json().id;
+    const off = await owner.put(`/api/services/${id}`, { code: 'ZZFAV', name: 'Zz favorite service', price: 30, favorite: false });
+    expect(off.json().favorite).toBe(false);
+    expect((await owner.get('/api/pos/catalog')).json().items[0].code).not.toBe('ZZFAV');
+  });
+});
