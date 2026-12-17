@@ -15,11 +15,13 @@ import { DayOpenScreen, useShift } from './Shift';
 import { useAuth, useTenantMe } from '../../lib/auth';
 
 type Kind = 'product' | 'service' | 'package';
-interface Item { id: string; kind: Kind; code: string; name: string; price: string; barcode: string | null; category: string | null; stock: number | null; sold10: number }
+interface Item { id: string; kind: Kind; code: string; name: string; price: string; openPrice: boolean; barcode: string | null; category: string | null; stock: number | null; sold10: number }
 interface PayType { id: string; name: string; code: string; method: string; requiresReference: boolean }
 interface Staff { id: string; fullName: string }
 interface Catalog { items: Item[]; paymentTypes: PayType[]; staff: Staff[]; canDiscount: boolean; defaultStaffId: string | null }
-interface Line { key: number; item: Item; qty: number; staff: Staff | null }
+/** price: the unit price on the bill as typed (only Open price items can change it). */
+interface Line { key: number; item: Item; qty: number; staff: Staff | null; price: string }
+const unitOf = (l: Line) => { const n = Number(l.price); return l.price.trim() !== '' && Number.isFinite(n) && n >= 0 ? cents(n) : NaN; };
 interface Customer { id: string; name: string; mobile: string }
 interface Sale {
   id: string; invoiceNo: string; branchName: string; cashierName: string; createdAt: string; subtotal: string; discountAmount: string; total: string;
@@ -72,8 +74,9 @@ export function PosPage() {
 
   const add = (item: Item, staff: Staff | null) =>
     setCart((c) => {
-      const same = c.find((l) => l.item.id === item.id && (l.staff?.id ?? null) === (staff?.id ?? null));
-      return same ? c.map((l) => (l === same ? { ...l, qty: l.qty + 1 } : l)) : [...c, { key: nextKey++, item, qty: 1, staff }];
+      // Open price items get a line each, so the cashier can price each one.
+      const same = !item.openPrice && c.find((l) => l.item.id === item.id && (l.staff?.id ?? null) === (staff?.id ?? null));
+      return same ? c.map((l) => (l === same ? { ...l, qty: l.qty + 1 } : l)) : [...c, { key: nextKey++, item, qty: 1, staff, price: Number(item.price).toFixed(2) }];
     });
   // Cashiers do the services they bill: those go to them straight away ("change" on the line picks someone else).
   const myStaff = q.data?.staff.find((st) => st.id === q.data?.defaultStaffId) ?? null;
@@ -81,7 +84,8 @@ export function PosPage() {
   // How many of each item are already in the cart, so the tiles show what is left.
   const inCart = new Map<string, number>();
   for (const l of cart) inCart.set(l.item.id, (inCart.get(l.item.id) ?? 0) + l.qty);
-  const subtotal = cents(cart.reduce((sum, l) => sum + Number(l.item.price) * l.qty, 0));
+  const badPrice = cart.some((l) => Number.isNaN(unitOf(l)));
+  const subtotal = cents(cart.reduce((sum, l) => sum + (unitOf(l) || 0) * l.qty, 0));
   const count = cart.reduce((n, l) => n + l.qty, 0);
 
   if (!can(POS.open)) return <Forbidden />;
@@ -131,7 +135,7 @@ export function PosPage() {
                 <span className="text-sm font-semibold leading-snug text-slate-900">{i.name}</span>
                 <span className="text-xs text-slate-500">{i.code}{i.category ? ` · ${i.category}` : ''}</span>
                 <span className="mt-auto flex flex-wrap items-center justify-between gap-1.5">
-                  <span className="whitespace-nowrap text-[15px] font-bold text-brand-700">{fmt(i.price)}</span>
+                  <span className="whitespace-nowrap text-[15px] font-bold text-brand-700">{i.openPrice ? <>{Number(i.price) > 0 ? fmt(i.price) : ''}<span className="ml-1 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700">Open price</span></> : fmt(i.price)}</span>
                   <StockBadge left={i.stock === null ? null : i.stock - (inCart.get(i.id) ?? 0)} />
                 </span>
               </button>
@@ -157,7 +161,18 @@ export function PosPage() {
             <div key={l.key} className="flex gap-3 border-b border-slate-100 py-3">
               <div className="min-w-0 flex-1">
                 <p className="text-sm font-medium text-slate-900">{l.item.name}</p>
-                <p className="text-xs text-slate-500">{fmt(l.item.price)} each</p>
+                {l.item.openPrice ? (
+                  <label className="mt-1 flex items-center gap-1.5 text-xs text-slate-500">
+                    Price
+                    <Input value={l.price} type="number" min="0" step="0.01" inputMode="decimal" aria-label={`Price of ${l.item.name}`}
+                      onChange={(e) => { const price = e.target.value; setCart((c) => c.map((x) => (x.key === l.key ? { ...x, price } : x))); }}
+                      onFocus={(e) => e.target.select()}
+                      className={clsx('h-8 w-28 px-2 text-sm', Number.isNaN(unitOf(l)) && 'border-red-400')} />
+                    each
+                  </label>
+                ) : (
+                  <p className="text-xs text-slate-500">{fmt(l.item.price)} each</p>
+                )}
                 {l.staff && (
                   <button type="button" onClick={() => setAskStaff({ line: l })} className="mt-1 rounded-full bg-violet-50 px-2.5 py-0.5 text-xs font-medium text-violet-700 hover:bg-violet-100">
                     Staff: {l.staff.fullName} (change)
@@ -165,7 +180,7 @@ export function PosPage() {
                 )}
               </div>
               <div className="flex flex-col items-end gap-1.5">
-                <span className="text-sm font-semibold">{fmt(cents(Number(l.item.price) * l.qty))}</span>
+                <span className="text-sm font-semibold">{fmt(cents((unitOf(l) || 0) * l.qty))}</span>
                 <div className="flex items-center gap-1">
                   <IconBtn label="Less" onClick={() => setCart((c) => c.map((x) => (x === l ? { ...x, qty: x.qty - 1 } : x)).filter((x) => x.qty > 0))}><Minus className="h-3.5 w-3.5" /></IconBtn>
                   <span className="w-6 text-center text-sm">{l.qty}</span>
@@ -179,8 +194,8 @@ export function PosPage() {
         <div className="space-y-1.5 border-t border-slate-200 p-4 text-sm">
           <div className="flex justify-between text-slate-600"><span>Subtotal</span><span>{fmt(subtotal)}</span></div>
           <div className="flex justify-between text-lg font-bold text-slate-900"><span>Total</span><span>{fmt(subtotal)}</span></div>
-          <p className="text-xs text-slate-500">Discount is added at checkout.</p>
-          <Button className="mt-2 h-12 w-full text-base" disabled={!cart.length} onClick={() => { setCartOpen(false); setCheckout(true); }}>Checkout · {fmt(subtotal)}</Button>
+          {badPrice ? <p className="text-xs font-medium text-red-700">Enter a price for every open price item.</p> : <p className="text-xs text-slate-500">Discount is added at checkout.</p>}
+          <Button className="mt-2 h-12 w-full text-base" disabled={!cart.length || badPrice} onClick={() => { setCartOpen(false); setCheckout(true); }}>Checkout · {fmt(subtotal)}</Button>
         </div>
       </aside>
 
@@ -455,7 +470,7 @@ function CheckoutModal({ cart, customer, subtotal, catalog, fmt, onClose, onDone
     try {
       const sale = await api.post<Sale>('/api/pos/sales', {
         customerId: customer?.id ?? null,
-        items: cart.map((l) => ({ itemId: l.item.id, quantity: l.qty, staffUserId: l.staff?.id ?? null })),
+        items: cart.map((l) => ({ itemId: l.item.id, quantity: l.qty, staffUserId: l.staff?.id ?? null, ...(l.item.openPrice ? { unitPrice: unitOf(l) } : {}) })),
         discount: dv > 0 ? { type: mode, value: dv } : null,
         tip: tipAmount > 0 ? { amount: tipAmount, staffUserId: tipStaff || null } : null,
         payments,

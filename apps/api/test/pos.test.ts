@@ -260,3 +260,41 @@ describe('Customers at the till', () => {
     expect((await globex.get('/api/pos/customers?q=sara')).json().items ?? []).toEqual([]);
   });
 });
+
+describe('Open price', () => {
+  it('lets the cashier price an open price service; other items keep their saved price', async () => {
+    const created = await owner.post('/api/services', { code: 'CUSTOM', name: 'Custom service', price: 0, openPrice: 'active' });
+    expect(created.statusCode).toBe(201);
+    expect(created.json().openPrice).toBe(true);
+    // Products never have open price.
+    const prod = await owner.post('/api/products', { code: 'OP01', name: 'Fixed product', price: 10, openPrice: true });
+    expect(prod.json().openPrice).toBe(false);
+
+    const cat = (await owner.get('/api/pos/catalog')).json();
+    expect(cat.items.find((i: { code: string }) => i.code === 'CUSTOM').openPrice).toBe(true);
+    expect(cat.items.find((i: { code: string }) => i.code === 'SV01').openPrice).toBe(false);
+
+    const staff = seed.acme.users.bmDowntown;
+    const r = await owner.post('/api/pos/sales', {
+      items: [
+        { itemId: created.json().id, quantity: 2, staffUserId: staff, unitPrice: 75.5 },
+        { itemId: ids.SV01, quantity: 1, staffUserId: staff, unitPrice: 1 }, // ignored: SV01 is not open price
+      ],
+      payments: [{ paymentTypeId: pay.CASH, amount: 401 }],
+    });
+    expect(r.statusCode).toBe(201);
+    const s = r.json();
+    expect(s.items[0]).toMatchObject({ unitPrice: '75.50', lineTotal: '151.00' });
+    expect(s.items[1]).toMatchObject({ unitPrice: '250.00', lineTotal: '250.00' });
+    expect(s.total).toBe('401.00');
+
+    // No price typed: the saved selling price is used. Negative prices are refused.
+    const id = created.json().id;
+    const r2 = await owner.post('/api/pos/sales', { items: [{ itemId: id, quantity: 1, staffUserId: staff, unitPrice: -5 }], payments: [{ paymentTypeId: pay.CASH, amount: 1 }] });
+    expect(r2.statusCode).toBe(400);
+
+    // Turning it off again.
+    const off = await owner.put(`/api/services/${id}`, { code: 'CUSTOM', name: 'Custom service', price: 0, openPrice: 'inactive' });
+    expect(off.json().openPrice).toBe(false);
+  });
+});

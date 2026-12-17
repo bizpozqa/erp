@@ -173,7 +173,7 @@ export default async function posRoutes(app: FastifyInstance) {
         .as('sold');
       const items = await tx
         .select({
-          id: catalogItems.id, kind: catalogItems.kind, code: catalogItems.code, name: catalogItems.name, price: catalogItems.price,
+          id: catalogItems.id, kind: catalogItems.kind, code: catalogItems.code, name: catalogItems.name, price: catalogItems.price, openPrice: catalogItems.openPrice,
           barcode: catalogItems.barcode, categoryId: catalogItems.categoryId, category: categories.name,
           // Stock in this branch; null when the product's stock is not tracked.
           stock: sql<string | null>`${itemStock.quantity}`,
@@ -274,7 +274,8 @@ export default async function posRoutes(app: FastifyInstance) {
         if (item.kind !== 'product' && !i.staffUserId) throw badRequest(`Choose the staff member for "${item.name}".`);
         if (i.staffUserId && !staffById.has(i.staffUserId)) throw badRequest(`The staff member chosen for "${item.name}" does not work in this branch.`);
         if (item.kind !== 'product' && !Number.isInteger(i.quantity)) throw badRequest(`${item.name}: services and packages are sold in whole numbers.`);
-        const unit = Number(item.price);
+        // Open price: the cashier's price for this line; every other item sells at its saved price.
+        const unit = item.openPrice && i.unitPrice !== undefined && i.unitPrice !== null ? cents(i.unitPrice) : Number(item.price);
         return {
           tenantId: a.tenantId, itemId: item.id, kind: item.kind, code: item.code, name: item.name,
           unitPrice: unit.toFixed(2), quantity: String(i.quantity), lineTotal: cents(unit * i.quantity).toFixed(2),
