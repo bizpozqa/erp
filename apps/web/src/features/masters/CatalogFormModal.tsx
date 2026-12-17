@@ -5,7 +5,7 @@ import { api } from '../../lib/api';
 import { useForm } from '../../lib/form';
 import type { CatalogConfig, CatalogRow, FieldKey } from './catalogConfig';
 
-const empty = { code: '', name: '', categoryId: '', unit: '', price: '', cost: '', taxRate: '', barcode: '', durationMinutes: '', validityDays: '', commissionType: 'percent', commissionValue: '', components: '', description: '', status: 'active', stock: '' };
+const empty = { code: '', name: '', categoryId: '', unit: '', price: '', cost: '', taxRate: '', barcode: '', durationMinutes: '', validityDays: '', commissionType: 'percent', commissionValue: '', openPrice: 'inactive', components: '', description: '', status: 'active', stock: '' };
 type Values = typeof empty;
 
 export function CatalogFormModal({ open, onClose, onSaved, item, config, categories, branchName, currency }: {
@@ -25,6 +25,7 @@ export function CatalogFormModal({ open, onClose, onSaved, item, config, categor
       const raw = k === 'components' ? item.componentsText : (item as any)[k];
       v[k] = raw === null || raw === undefined ? '' : String(raw);
     }
+    v.openPrice = item.openPrice ? 'active' : 'inactive';
     if (!v.commissionType) v.commissionType = 'percent';
     f.setValues(v);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -89,6 +90,13 @@ export function CatalogFormModal({ open, onClose, onSaved, item, config, categor
           </Field>
         );
       }
+      case 'openPrice':
+        return (
+          <Field key={k} label="Open price" error={f.errors.openPrice}
+            help={f.values.openPrice === 'active' ? 'The cashier can change the unit price on POS Billing.' : 'Sold at the selling price; the cashier cannot change it.'}>
+            <Select {...f.bind('openPrice')}><option value="inactive">Inactive</option><option value="active">Active</option></Select>
+          </Field>
+        );
       case 'validityDays':
         return <Field key={k} label="Validity (days)" error={f.errors.validityDays}><Input {...f.bind('validityDays')} type="number" min="0" step="1" /></Field>;
       case 'components':

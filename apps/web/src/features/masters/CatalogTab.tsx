@@ -87,6 +87,7 @@ export function CatalogTab({ config }: { config: CatalogConfig }) {
         status: r.status === 'active' ? 'Active' : 'Inactive',
         commissionType: r.commissionType === 'percent' ? 'Percent' : r.commissionType === 'amount' ? 'Value' : null,
         commissionValue: r.commissionValue === null ? null : Number(r.commissionValue),
+        openPrice: r.openPrice ? 'Yes' : 'No',
       }));
       await exportRows(config.sheet, rows, `${config.title.toLowerCase()}-${new Date().toISOString().slice(0, 10)}.xlsx`);
     } catch {

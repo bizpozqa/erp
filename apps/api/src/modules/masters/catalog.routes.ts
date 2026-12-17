@@ -48,6 +48,7 @@ function valuesFor(kind: CatalogKind, b: Body) {
     validityDays: kind === 'package' ? b.validityDays : null,
     commissionType: kind === 'service' ? b.commissionType : null,
     commissionValue: kind === 'service' && b.commissionValue !== null ? String(b.commissionValue) : null,
+    openPrice: kind === 'service' ? b.openPrice : false,
     status: b.status,
   };
 }
