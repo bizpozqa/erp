@@ -56,6 +56,24 @@ describe('POS catalog', () => {
     expect(names).toContain('Dana Downtown'); // assigned to DT
     expect(names).not.toContain('Mia Cashier'); // Mall only
   });
+
+  it('lists staff in the order set on Masters → Users', async () => {
+    const before = (await owner.get('/api/pos/catalog')).json().staff.map((s: any) => s.id);
+    const reversed = [...before].reverse();
+    const r = await owner.put('/api/users/order', { ids: reversed });
+    expect(r.statusCode).toBe(200);
+    expect((await owner.get('/api/pos/catalog')).json().staff.map((s: any) => s.id)).toEqual(reversed);
+    // The users list follows the same order.
+    const list = (await owner.get('/api/users?pageSize=100')).json().items.map((u: any) => u.id).filter((id: string) => reversed.includes(id));
+    expect(list).toEqual(reversed);
+    // Duplicates and users from another company are refused.
+    expect((await owner.put('/api/users/order', { ids: [reversed[0], reversed[0]] })).statusCode).toBe(400);
+    expect((await owner.put('/api/users/order', { ids: [reversed[0], seed.globex.users.owner] })).statusCode).toBe(400);
+    // A cashier cannot rearrange staff.
+    const cashier = api(app, await login(app, 'ACME', 'acme.cashier'));
+    expect((await cashier.put('/api/users/order', { ids: reversed })).statusCode).toBe(403);
+    await owner.put('/api/users/order', { ids: before });
+  });
 });
 
 describe('POS sale', () => {

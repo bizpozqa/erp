@@ -34,7 +34,7 @@ function staffOfBranch(tx: Tx, a: TenantUserContext, branchId: string) {
       eq(users.tenantId, a.tenantId), isNull(users.deletedAt), eq(users.status, 'active'),
       or(eq(users.isOwner, true), eq(users.allBranches, true), sql`exists (select 1 from user_branch_access x where x.user_id = "users"."id" and x.branch_id = ${branchId})`),
     ))
-    .orderBy(asc(users.fullName));
+    .orderBy(asc(users.sortOrder), asc(users.fullName));
 }
 
 type Shift = typeof posShifts.$inferSelect;

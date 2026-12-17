@@ -3,8 +3,8 @@
  * Pagination. On small screens the table scrolls horizontally inside its card.
  */
 import clsx from 'clsx';
-import { ChevronLeft, ChevronRight, Search } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { ChevronLeft, ChevronRight, GripVertical, Search } from 'lucide-react';
+import { useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { EmptyState, ErrorState, Skeleton } from './Feedback';
 import { Input, Select } from './Form';
 
@@ -24,8 +24,19 @@ export interface Selection<T> {
   canSelect?: (row: T) => boolean;
 }
 
+/**
+ * Drag-and-drop row order. Rows get a grip handle; dragging it (mouse or touch) moves the row,
+ * and `onReorder` gets the row keys in their new order when it is dropped.
+ */
+export interface Reorder {
+  onReorder: (keys: string[]) => void;
+  /** Turn dragging off for now (e.g. while a search or filter narrows the list), keeping the column. */
+  disabled?: boolean;
+  disabledHint?: string;
+}
+
 export function DataTable<T>({
-  columns: baseColumns, rows, rowKey, loading, error, onRetry, empty, onRowClick, selection,
+  columns: baseColumns, rows: baseRows, rowKey, loading, error, onRetry, empty, onRowClick, selection, reorder,
 }: {
   columns: Column<T>[];
   rows: T[] | undefined;
@@ -36,8 +47,15 @@ export function DataTable<T>({
   empty?: ReactNode;
   onRowClick?: (row: T) => void;
   selection?: Selection<T>;
+  reorder?: Reorder;
 }) {
-  const columns = selection ? [selectColumn(rows ?? [], rowKey, selection), ...baseColumns] : baseColumns;
+  const drag = useRowDrag(baseRows, rowKey, reorder);
+  const rows = drag.rows;
+  const columns = [
+    ...(reorder ? [drag.handleColumn] : []),
+    ...(selection ? [selectColumn(rows ?? [], rowKey, selection)] : []),
+    ...baseColumns,
+  ];
   if (error) return <ErrorState error={error} onRetry={onRetry} />;
   return (
     <div className="overflow-x-auto">
@@ -64,7 +82,12 @@ export function DataTable<T>({
             ))}
           {!loading &&
             rows?.map((r) => (
-              <tr key={rowKey(r)} onClick={onRowClick ? () => onRowClick(r) : undefined} className={clsx(onRowClick && 'cursor-pointer hover:bg-slate-50')}>
+              <tr
+                key={rowKey(r)}
+                data-row-key={rowKey(r)}
+                onClick={onRowClick && !drag.active ? () => onRowClick(r) : undefined}
+                className={clsx(onRowClick && 'cursor-pointer hover:bg-slate-50', drag.active === rowKey(r) && 'relative bg-brand-50 shadow-md ring-1 ring-brand-200')}
+              >
                 {columns.map((c) => (
                   <td key={c.key} className={clsx('px-4 py-3 align-middle', c.hideOnMobile && 'hidden md:table-cell', c.className)}>
                     {c.cell(r)}
@@ -77,6 +100,74 @@ export function DataTable<T>({
       {!loading && rows && rows.length === 0 && (empty ?? <EmptyState title="Nothing here yet" />)}
     </div>
   );
+}
+
+function useRowDrag<T>(rows: T[] | undefined, rowKey: (r: T) => string, reorder: Reorder | undefined) {
+  const [active, setActive] = useState<string | null>(null);
+  const [order, setOrder] = useState<string[] | null>(null);
+  const orderRef = useRef<string[] | null>(null);
+  const moved = useRef(false);
+
+  const byKey = new Map((rows ?? []).map((r) => [rowKey(r), r]));
+  const shown = order && rows ? order.map((k) => byKey.get(k)).filter((r): r is T => !!r) : rows;
+
+  const start = (e: ReactPointerEvent<HTMLButtonElement>, key: string) => {
+    if (!reorder || reorder.disabled || !rows || e.button > 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const handle = e.currentTarget;
+    handle.setPointerCapture(e.pointerId);
+    const initial = rows.map(rowKey);
+    orderRef.current = initial;
+    moved.current = false;
+    setOrder(initial);
+    setActive(key);
+    const onMove = (ev: PointerEvent) => {
+      const over = document.elementFromPoint(ev.clientX, ev.clientY)?.closest('tr[data-row-key]')?.getAttribute('data-row-key');
+      const cur = orderRef.current;
+      if (!over || !cur || over === key) return;
+      const next = cur.filter((k) => k !== key);
+      next.splice(cur.indexOf(over), 0, key);
+      orderRef.current = next;
+      moved.current = true;
+      setOrder(next);
+    };
+    const onUp = () => {
+      handle.removeEventListener('pointermove', onMove);
+      handle.removeEventListener('pointerup', onUp);
+      handle.removeEventListener('pointercancel', onUp);
+      const final = orderRef.current;
+      if (moved.current && final && final.join() !== initial.join()) reorder.onReorder(final);
+      orderRef.current = null;
+      setOrder(null);
+      // Let the click that follows pointerup pass without opening the row.
+      setTimeout(() => setActive(null), 0);
+    };
+    handle.addEventListener('pointermove', onMove);
+    handle.addEventListener('pointerup', onUp);
+    handle.addEventListener('pointercancel', onUp);
+  };
+
+  const handleColumn: Column<T> = {
+    key: '__drag',
+    className: 'w-8 pr-0',
+    header: '',
+    cell: (r) => (
+      <button
+        type="button"
+        aria-label="Drag to change order"
+        title={reorder?.disabled ? reorder.disabledHint : 'Drag to change order'}
+        disabled={reorder?.disabled}
+        onClick={(e) => e.stopPropagation()}
+        onPointerDown={(e) => start(e, rowKey(r))}
+        className={clsx('-ml-1 rounded p-1 text-slate-400', reorder?.disabled ? 'cursor-not-allowed opacity-40' : 'cursor-grab touch-none hover:bg-slate-100 hover:text-slate-600 active:cursor-grabbing')}
+      >
+        <GripVertical className="h-4 w-4" />
+      </button>
+    ),
+  };
+
+  return { rows: shown, active, handleColumn };
 }
 
 function selectColumn<T>(rows: T[], rowKey: (r: T) => string, sel: Selection<T>): Column<T> {

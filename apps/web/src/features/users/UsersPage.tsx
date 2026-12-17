@@ -70,6 +70,22 @@ export function UsersPage({ embedded = false }: { embedded?: boolean }) {
     placeholderData: keepPreviousData,
   });
   const reload = () => qc.invalidateQueries({ queryKey: ['users'] });
+  // Drag to arrange staff (the POS staff picker follows this order). Off while a search or
+  // filter hides part of the list, so nobody is moved around people they cannot see.
+  const narrowed = !!list.debouncedSearch || Object.values(list.filters).some(Boolean);
+  const saveOrder = async (ids: string[]) => {
+    const key = ['users', list.page, list.debouncedSearch, list.filters];
+    const before = qc.getQueryData<Page<UserRow>>(key);
+    if (before) qc.setQueryData<Page<UserRow>>(key, { ...before, items: ids.map((id) => before.items.find((u) => u.id === id)!).filter(Boolean) });
+    try {
+      await api.put('/api/users/order', { ids });
+      toast.success('Staff order saved');
+    } catch (e) {
+      if (before) qc.setQueryData(key, before);
+      toast.error(e instanceof Error ? e.message : 'Could not save the order.');
+    }
+    await reload();
+  };
   const setStatus = (u: UserRow, status: string) =>
     confirm.ask({
       title: status === 'active' ? 'Activate user?' : 'Deactivate user?',
@@ -82,7 +98,10 @@ export function UsersPage({ embedded = false }: { embedded?: boolean }) {
   return (
     <div>
       {embedded ? (
-        <div className="mb-3 flex flex-wrap justify-end gap-2">{actions}</div>
+        <div className="mb-3 flex flex-wrap items-center justify-end gap-2">
+          {can(P.users.edit) && <p className="mr-auto text-xs text-slate-500">Drag the ⠿ handle to set the order staff appear in on POS Billing.</p>}
+          {actions}
+        </div>
       ) : (
         <PageHeader title="Users" description={me.allBranches ? 'Everyone who can sign in to your company.' : 'Users in your branches.'} actions={actions} />
       )}
@@ -98,6 +117,7 @@ export function UsersPage({ embedded = false }: { embedded?: boolean }) {
           </SelectionBar>
         )}
         <DataTable<UserRow>
+          reorder={can(P.users.edit) ? { onReorder: saveOrder, disabled: narrowed, disabledHint: 'Clear the search and filters to drag users into order' } : undefined}
           selection={canDelete ? { selected, onChange: setSelected, canSelect: (u) => !u.isOwner && u.id !== me.user.id } : undefined}
           rows={q.data?.items}
           loading={q.isLoading}

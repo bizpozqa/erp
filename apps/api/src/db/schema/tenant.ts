@@ -102,6 +102,8 @@ export const users = pgTable('users', {
   isOwner: boolean('is_owner').notNull().default(false),
   /** Company-wide branch access. When false, access comes from user_branch_access. */
   allBranches: boolean('all_branches').notNull().default(false),
+  /** Position in the staff list (Masters → Users) and the POS staff picker; dragged into order by an admin. */
+  sortOrder: integer('sort_order').notNull().default(0),
   mustChangePassword: boolean('must_change_password').notNull().default(false),
   failedLoginCount: integer('failed_login_count').notNull().default(0),
   lockedUntil: ts('locked_until'),
