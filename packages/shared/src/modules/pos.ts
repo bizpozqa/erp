@@ -31,7 +31,10 @@ export const posModule: ModuleManifest = {
     { key: POS.reports, module: 'pos', resource: 'reports', action: 'view', group: 'Reports', label: 'View sales reports and analysis' },
     { key: POS.cashbook, module: 'pos', resource: 'cashbook', action: 'manage', group: 'Cash Book', label: 'Open the Cash Book: set the daily opening, add and reduce cash' },
   ],
-  navigation: [{ key: 'pos', label: 'POS Billing', path: '/apps/pos', icon: 'ShoppingCart', permission: POS.open }],
+  navigation: [
+    { key: 'pos', label: 'POS Billing', path: '/apps/pos', icon: 'ShoppingCart', permission: POS.open },
+    { key: 'pos-my-sales', label: 'My Sales Report', path: '/my-sales', icon: 'BarChart3', permission: POS.open },
+  ],
   menus: [
     {
       key: 'reports',

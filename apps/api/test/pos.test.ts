@@ -232,6 +232,25 @@ describe('Close day report', () => {
     // the owner's sales are not in the cashier's report
     expect(rep.cashier).toBe('Casey Cashier');
 
+    // Recent bills tab: this shift's bills, newest first, with View opening the receipt
+    const recent = (await cashier.get('/api/pos/shift/bills')).json();
+    expect(recent.count).toBe(3);
+    expect(recent.total).toBe(2845);
+    expect(recent.bills[0]).toMatchObject({ items: 3, payments: ['Card', 'Cash'] });
+    expect(recent.bills[0].invoiceNo > recent.bills[2].invoiceNo).toBe(true);
+    expect((await cashier.get(`/api/pos/sales/${recent.bills[0].id}`)).statusCode).toBe(200);
+
+    // My Sales Report: bills they rang up, and services they did (after discount)
+    const day = (await cashier.get('/api/pos/shift')).json().shift.businessDate;
+    const mine = (await cashier.get(`/api/pos/my-report?from=${day}&to=${day}`)).json();
+    expect(mine.days).toHaveLength(1);
+    expect(mine.days[0]).toMatchObject({ date: day, bills: 3, services: 1, amount: 250 });
+    expect(mine.totals).toMatchObject({ bills: 3, services: 1, amount: 250 });
+    expect((await cashier.get('/api/pos/my-report?from=2026-12-10&to=2026-12-01')).statusCode).toBe(400);
+    // The owner's own report does not include the cashier's bills
+    const ownerDay = (await owner.get(`/api/pos/my-report?from=${day}&to=${day}`)).json();
+    expect(ownerDay.totals.bills).not.toBe(3);
+
     const closed = await cashier.post('/api/pos/shift/close');
     expect(closed.statusCode).toBe(200);
     expect(closed.json().bills).toBe(3);

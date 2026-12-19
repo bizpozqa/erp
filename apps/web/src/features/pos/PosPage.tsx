@@ -13,6 +13,7 @@ import { useDebounced } from '../../lib/hooks';
 import { api, ApiError } from '../../lib/api';
 import { printReceipt } from '../../lib/receipt';
 import { DayOpenScreen, useShift } from './Shift';
+import { RecentBills, useShiftBills } from './RecentBills';
 import { useAuth, useTenantMe } from '../../lib/auth';
 
 type Kind = 'product' | 'service' | 'package';
@@ -62,6 +63,8 @@ export function PosPage() {
   useEffect(() => { if (!shiftId) { setCart([]); setCustomer(null); setCartOpen(false); } }, [shiftId]);
   // Phones: the cart opens full screen from the bottom bar.
   const [cartOpen, setCartOpen] = useState(false);
+  const [tab, setTab] = useState<'billing' | 'recent'>('billing');
+  const bills = useShiftBills();
 
   const items = q.data?.items ?? [];
   const byType = useMemo(() => items.filter((i) => type === 'all' || i.kind === type), [items, type]);
@@ -96,7 +99,22 @@ export function PosPage() {
 
   // Only users who work in shifts (cashiers) must Day Open; everyone else sells straight away.
   const dayOpen = !shift.data?.required || !!shift.data?.shift;
+  const tabs = (
+    <div className="-mx-3 -mt-3 mb-3 flex gap-6 border-b border-slate-200 bg-white px-4 sm:-mx-4" role="tablist" aria-label="POS Billing">
+      {([['billing', 'Billing'], ['recent', 'Recent bills']] as const).map(([k, label]) => (
+        <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => { setTab(k); if (k === 'recent') bills.refetch(); }}
+          className={clsx('-mb-px flex items-center gap-1.5 border-b-2 py-2.5 text-sm font-semibold', tab === k ? 'border-brand-600 text-brand-700' : 'border-transparent text-slate-500 hover:text-slate-700')}>
+          {k === 'billing' && <ShoppingCart className="h-4 w-4" />}
+          {label}
+          {k === 'recent' && !!bills.data?.count && <span className="rounded-full bg-brand-100 px-1.5 text-[11px] text-brand-700">{bills.data.count}</span>}
+        </button>
+      ))}
+    </div>
+  );
+  if (tab === 'recent') return <>{!dayOpen && <DayOpenScreen />}{tabs}<RecentBills /></>;
   return (
+    <>
+    {tabs}
     <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
       {!dayOpen && <DayOpenScreen />}
       <section className={clsx('min-w-0 flex-1 space-y-3', cart.length > 0 && 'pb-24 lg:pb-0')}>
@@ -242,11 +260,13 @@ export function PosPage() {
             setCustomer(null);
             setDone(sale);
             q.refetch(); // stock has changed
+            bills.refetch();
           }}
         />
       )}
       <SavedNotice sale={done} fmt={fmt} company={me.tenant.name} currency={cur} onClose={closeDone} />
     </div>
+    </>
   );
 }
 

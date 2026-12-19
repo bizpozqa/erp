@@ -155,6 +155,88 @@ export default async function posRoutes(app: FastifyInstance) {
     });
   });
 
+  /**
+   * Recent bills for the Recent bills tab: the bills of the user's open shift, newest first.
+   * Users who do not work in shifts see their own bills from today at this branch.
+   */
+  app.get('/shift/bills', { preHandler: [requirePermission(POS.open)] }, async (req) => {
+    const a = userCtx(req);
+    return withTenant(a.tenantId, async (tx) => {
+      const branchId = await activeBranch(tx, a);
+      let where;
+      let openedAt: Date | null = null;
+      if (needsShift(a)) {
+        const sh = await openShift(tx, a, branchId);
+        if (!sh) return { openedAt: null, bills: [], count: 0, total: 0 };
+        openedAt = sh.openedAt;
+        where = and(eq(posSales.tenantId, a.tenantId), eq(posSales.shiftId, sh.id), eq(posSales.status, 'completed'));
+      } else {
+        where = and(
+          eq(posSales.tenantId, a.tenantId), eq(posSales.branchId, branchId), eq(posSales.cashierUserId, a.userId), eq(posSales.status, 'completed'),
+          sql`(${posSales.createdAt} at time zone coalesce(${branches.timezone}, ${tenants.timezone}, 'UTC'))::date = (now() at time zone coalesce(${branches.timezone}, ${tenants.timezone}, 'UTC'))::date`,
+        );
+      }
+      const rows = await tx
+        .select({
+          id: posSales.id, number: posSales.number, createdAt: posSales.createdAt, total: posSales.total,
+          customerName: posSales.customerName, paymentTypeName: posSales.paymentTypeName,
+          items: sql<number>`(select coalesce(sum(i.quantity), 0)::float from pos_sale_items i where i.sale_id = ${posSales.id})`,
+          payments: sql<string[]>`(select coalesce(array_agg(p.payment_type_name order by p.position), '{}') from pos_sale_payments p where p.sale_id = ${posSales.id})`,
+        })
+        .from(posSales)
+        .innerJoin(branches, eq(branches.id, posSales.branchId))
+        .innerJoin(tenants, eq(tenants.id, posSales.tenantId))
+        .where(where)
+        .orderBy(desc(posSales.number))
+        .limit(200);
+      const bills = rows.map((r) => ({ ...r, invoiceNo: invoiceNo(r.number), payments: r.payments.length ? [...new Set(r.payments)] : [r.paymentTypeName] }));
+      return { openedAt, bills, count: bills.length, total: cents(bills.reduce((acc, b) => acc + Number(b.total), 0)) };
+    });
+  });
+
+  /**
+   * My Sales Report: one row per business day for the signed-in user.
+   * bills = bills they rang up; services, service amount (after discount) and commission = lines where they are the staff.
+   */
+  const myQuery = z.object({
+    from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a date like 2026-12-14'),
+    to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a date like 2026-12-14'),
+  });
+  app.get('/my-report', { preHandler: [requirePermission(POS.open)] }, async (req) => {
+    const a = userCtx(req);
+    const q = parse(myQuery, req.query);
+    if (q.from > q.to) throw badRequest('The start date is after the end date.');
+    return withTenant(a.tenantId, async (tx) => {
+      const day = sql<string>`coalesce(${posSales.businessDate}, (${posSales.createdAt} at time zone coalesce(${tenants.timezone}, 'UTC'))::date)`;
+      const inRange = and(eq(posSales.tenantId, a.tenantId), eq(posSales.status, 'completed'), sql`${day} between ${q.from}::date and ${q.to}::date`);
+      const billRows = await tx
+        .select({ day: sql<string>`${day}::text`, bills: sql<number>`count(*)::int` })
+        .from(posSales).innerJoin(tenants, eq(tenants.id, posSales.tenantId))
+        .where(and(inRange, eq(posSales.cashierUserId, a.userId)))
+        .groupBy(day);
+      const lineRows = await tx
+        .select({
+          day: sql<string>`${day}::text`,
+          services: sql<number>`coalesce(sum(case when ${posSaleItems.kind} = 'service' then ${posSaleItems.quantity} else 0 end), 0)::float`,
+          amount: sql<number>`coalesce(sum(case when ${posSaleItems.kind} = 'service' then coalesce(${posSaleItems.netAmount}, ${posSaleItems.lineTotal}) else 0 end), 0)::float`,
+          commission: sql<number>`coalesce(sum(${posSaleItems.commissionAmount}), 0)::float`,
+        })
+        .from(posSaleItems)
+        .innerJoin(posSales, eq(posSales.id, posSaleItems.saleId))
+        .innerJoin(tenants, eq(tenants.id, posSales.tenantId))
+        .where(and(inRange, eq(posSaleItems.staffUserId, a.userId)))
+        .groupBy(day);
+      const byDay = new Map<string, { date: string; bills: number; services: number; amount: number; commission: number }>();
+      const row = (d: string) => byDay.get(d) ?? byDay.set(d, { date: d, bills: 0, services: 0, amount: 0, commission: 0 }).get(d)!;
+      for (const r of billRows) row(r.day).bills = r.bills;
+      for (const r of lineRows) Object.assign(row(r.day), { services: Number(r.services), amount: cents(Number(r.amount)), commission: cents(Number(r.commission)) });
+      const days = [...byDay.values()].sort((x, y) => (x.date < y.date ? 1 : -1));
+      const totals = days.reduce((t, d) => ({ bills: t.bills + d.bills, services: t.services + d.services, amount: cents(t.amount + d.amount), commission: cents(t.commission + d.commission) }),
+        { bills: 0, services: 0, amount: 0, commission: 0 });
+      return { from: q.from, to: q.to, name: a.user.fullName, days, totals };
+    });
+  });
+
   /** Everything the billing screen needs in one call. */
   app.get('/catalog', { preHandler: [requirePermission(POS.open)] }, async (req) => {
     const a = userCtx(req);
