@@ -8,6 +8,7 @@ import { useEffect, useState } from 'react';
 import { Alert, Button, Modal, Spinner } from '../../components/ui';
 import { api } from '../../lib/api';
 import { useTenantMe } from '../../lib/auth';
+import { useT } from '../../lib/i18n';
 
 export interface ShiftInfo { id: string; businessDate: string; openedAt: string; userName: string }
 interface Top { name: string; quantity: number; amount: number }
@@ -67,13 +68,14 @@ export function DayOpenScreen() {
 /** "Close" next to the branch name in the header; opens the cashier's report and closes the day. */
 export function DayCloseButton() {
   const shift = useShift();
+  const t = useT();
   const [open, setOpen] = useState(false);
   if (!shift.data?.shift) return null;
   return (
     <>
       <button type="button" onClick={() => setOpen(true)}
         className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-3 text-sm font-bold text-red-700 hover:bg-red-100">
-        <Power className="h-3.5 w-3.5" /> Close
+        <Power className="h-3.5 w-3.5" /> {t('Close')}
       </button>
       {open && <CloseDayModal shift={shift.data.shift} onClose={() => setOpen(false)} />}
     </>

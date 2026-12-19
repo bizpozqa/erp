@@ -14,7 +14,7 @@ function isActivePath(item: NavItem, path: string): boolean {
   return !!item.children?.some((c) => isActivePath(c, path));
 }
 
-function Group({ item, onNavigate }: { item: NavItem; onNavigate: () => void }) {
+function Group({ item, onNavigate, tr }: { item: NavItem; onNavigate: () => void; tr: (s: string) => string }) {
   const { pathname } = useLocation();
   const active = isActivePath(item, pathname);
   const [open, setOpen] = useState(active);
@@ -27,14 +27,14 @@ function Group({ item, onNavigate }: { item: NavItem; onNavigate: () => void }) 
         aria-expanded={open || active}
       >
         <Icon name={item.icon} />
-        <span className="flex-1 text-left">{item.label}</span>
+        <span className="flex-1 text-start">{tr(item.label)}</span>
         <ChevronDown className={clsx('h-4 w-4 text-slate-400 transition-transform', (open || active) && 'rotate-180')} />
       </button>
       {(open || active) && (
-        <ul className="mb-1 ml-5 mt-0.5 space-y-0.5 border-l border-slate-200 pl-3">
+        <ul className="mb-1 ms-5 mt-0.5 space-y-0.5 border-s border-slate-200 ps-3">
           {item.children!.map((c) => (
             <li key={c.key}>
-              <Leaf item={c} onNavigate={onNavigate} nested />
+              <Leaf item={c} onNavigate={onNavigate} tr={tr} nested />
             </li>
           ))}
         </ul>
@@ -43,7 +43,7 @@ function Group({ item, onNavigate }: { item: NavItem; onNavigate: () => void }) 
   );
 }
 
-function Leaf({ item, onNavigate, nested }: { item: NavItem; onNavigate: () => void; nested?: boolean }) {
+function Leaf({ item, onNavigate, nested, tr }: { item: NavItem; onNavigate: () => void; nested?: boolean; tr: (s: string) => string }) {
   const { pathname } = useLocation();
   const active = isActivePath(item, pathname) && !(item.path === '/modules' && pathname.startsWith('/modules/configuration')) && !(item.path === '/admin/tenants' && /^\/admin\/tenants\/(new|status)/.test(pathname));
   return (
@@ -53,21 +53,21 @@ function Leaf({ item, onNavigate, nested }: { item: NavItem; onNavigate: () => v
       className={clsx('flex items-center gap-3 rounded-lg px-3 py-2 text-sm', active ? 'bg-brand-50 font-medium text-brand-700' : 'text-slate-600 hover:bg-slate-100', nested && 'py-1.5')}
     >
       {!nested && <Icon name={item.icon} />}
-      {item.label}
+      {tr(item.label)}
     </NavLink>
   );
 }
 
 /** overlay: the menu stays hidden at every screen size and slides in from the menu button (used on full-screen pages like POS). */
-export function Sidebar({ items, header, open, onClose, overlay = false }: { items: NavItem[]; header: React.ReactNode; open: boolean; onClose: () => void; overlay?: boolean }) {
+export function Sidebar({ items, header, open, onClose, overlay = false, closeLabel = 'Close menu', translate = (s) => s }: { items: NavItem[]; header: React.ReactNode; open: boolean; onClose: () => void; overlay?: boolean; closeLabel?: string; translate?: (s: string) => string }) {
   return (
     <>
       {open && <div className={clsx('fixed inset-0 z-30 bg-slate-900/60 backdrop-blur-sm', !overlay && 'lg:hidden')} onClick={onClose} />}
       <aside className={clsx(// Phones: the menu fills the screen so nothing behind it shows through.
-        'fixed inset-y-0 left-0 z-40 flex w-full flex-col border-r border-slate-200 bg-white transition-transform sm:w-64', !overlay && 'lg:translate-x-0', open ? 'translate-x-0 shadow-xl' : '-translate-x-full')}>
+        'fixed inset-y-0 start-0 z-40 flex w-full flex-col border-e border-slate-200 bg-white transition-transform sm:w-64', !overlay && 'lg:translate-x-0 rtl:lg:translate-x-0', open ? 'translate-x-0 shadow-xl' : '-translate-x-full rtl:translate-x-full')}>
         <div className="flex h-16 shrink-0 items-center justify-between gap-2 border-b border-slate-200 px-4">
           {header}
-          <button type="button" onClick={onClose} aria-label="Close menu" className={clsx('rounded-lg p-2 text-slate-500 hover:bg-slate-100', !overlay && 'lg:hidden')}>
+          <button type="button" onClick={onClose} aria-label={closeLabel} className={clsx('rounded-lg p-2 text-slate-500 hover:bg-slate-100', !overlay && 'lg:hidden')}>
             <X className="h-5 w-5" />
           </button>
         </div>
@@ -75,10 +75,10 @@ export function Sidebar({ items, header, open, onClose, overlay = false }: { ite
           <ul className="space-y-0.5">
             {items.map((item) =>
               item.children ? (
-                <Group key={item.key} item={item} onNavigate={onClose} />
+                <Group key={item.key} item={item} onNavigate={onClose} tr={translate} />
               ) : (
                 <li key={item.key}>
-                  <Leaf item={item} onNavigate={onClose} />
+                  <Leaf item={item} onNavigate={onClose} tr={translate} />
                 </li>
               ),
             )}

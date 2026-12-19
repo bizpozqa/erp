@@ -8,10 +8,12 @@ import { useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api';
 import { useTenantMe } from '../lib/auth';
 import { toast } from '../components/ui';
+import { useT } from '../lib/i18n';
 
 export function BranchSelector() {
   const me = useTenantMe();
   const qc = useQueryClient();
+  const t = useT();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -21,7 +23,7 @@ export function BranchSelector() {
   }, []);
 
   const active = me.branches.find((b) => b.id === me.activeBranchId);
-  if (!me.branches.length) return <span className="hidden text-sm text-slate-400 sm:inline">No branch assigned</span>;
+  if (!me.branches.length) return <span className="hidden text-sm text-slate-400 sm:inline">{t('No branch assigned')}</span>;
   const single = me.branches.length === 1;
 
   const choose = async (id: string) => {
@@ -47,15 +49,15 @@ export function BranchSelector() {
         aria-haspopup="listbox"
       >
         <MapPin className="h-4 w-4 shrink-0 text-slate-400" />
-        <span className="truncate">{active?.name ?? 'Select branch'}</span>
+        <span className="truncate">{active?.name ?? t('Select branch')}</span>
         {!single && <ChevronDown className="h-4 w-4 shrink-0 text-slate-400" />}
       </button>
       {open && (
-        <ul role="listbox" className="absolute left-0 z-30 mt-1 max-h-72 w-64 overflow-y-auto rounded-xl border border-slate-200 bg-white py-1 shadow-lg">
-          <li className="px-3 py-1.5 text-xs font-medium uppercase tracking-wide text-slate-400">{me.allBranches ? 'All company branches' : 'Your branches'}</li>
+        <ul role="listbox" className="absolute start-0 z-30 mt-1 max-h-72 w-64 overflow-y-auto rounded-xl border border-slate-200 bg-white py-1 shadow-lg">
+          <li className="px-3 py-1.5 text-xs font-medium uppercase tracking-wide text-slate-400">{me.allBranches ? t('All company branches') : t('Your branches')}</li>
           {me.branches.map((b) => (
             <li key={b.id}>
-              <button role="option" aria-selected={b.id === me.activeBranchId} onClick={() => choose(b.id)} className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-slate-50">
+              <button role="option" aria-selected={b.id === me.activeBranchId} onClick={() => choose(b.id)} className="flex w-full items-center gap-2 px-3 py-2 text-start text-sm hover:bg-slate-50">
                 <span className="flex-1">
                   {b.name} <span className="text-xs text-slate-400">{b.code}</span>
                 </span>
