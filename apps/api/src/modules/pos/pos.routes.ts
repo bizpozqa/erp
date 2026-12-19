@@ -415,14 +415,14 @@ async function getSale(a: TenantUserContext, id: string) {
   return withTenant(a.tenantId, async (tx) => {
     const branchIds = a.allBranches ? null : a.branches.map((b) => b.id);
     const [s] = await tx
-      .select({ sale: posSales, branchName: branches.name })
+      .select({ sale: posSales, branchName: branches.name, branchAddress: branches.address, branchPhone: branches.phone })
       .from(posSales)
       .innerJoin(branches, eq(branches.id, posSales.branchId))
       .where(and(eq(posSales.tenantId, a.tenantId), eq(posSales.id, id)));
     if (!s || (branchIds && !branchIds.includes(s.sale.branchId))) throw notFound('Sale');
     const items = await tx.select().from(posSaleItems).where(eq(posSaleItems.saleId, id)).orderBy(asc(posSaleItems.position));
     const payments = await tx.select().from(posSalePayments).where(eq(posSalePayments.saleId, id)).orderBy(asc(posSalePayments.position));
-    return { ...s.sale, invoiceNo: invoiceNo(s.sale.number), branchName: s.branchName, items, payments };
+    return { ...s.sale, invoiceNo: invoiceNo(s.sale.number), branchName: s.branchName, branchAddress: s.branchAddress, branchPhone: s.branchPhone, items, payments };
   });
 }
 
