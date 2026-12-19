@@ -5,13 +5,14 @@
  */
 import { useQuery } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { Download, Eye } from 'lucide-react';
+import { Download, Eye, Printer } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { NavLink, useSearchParams } from 'react-router-dom';
 import { Button, Card, EmptyState, ErrorState, Modal, PageHeader, Spinner } from '../../components/ui';
 import { api } from '../../lib/api';
 import { useTenantMe } from '../../lib/auth';
 import { exportRows, type SheetColumn } from '../../lib/excel';
+import { printReceipt } from '../../lib/receipt';
 
 type Tab = 'sales' | 'staff' | 'analysis' | 'commission' | 'shifts' | 'daily';
 type Money = { bills: number; gross: number; discount: number; net: number; tips: number; collected: number; payments: Record<string, number> };
@@ -604,9 +605,10 @@ function CommissionTab({ r, money, onInvoice }: { r: CommissionReport; money: (v
 }
 
 interface Invoice {
-  id: string; invoiceNo: string; branchName: string; cashierName: string; createdAt: string; businessDate: string | null;
+  id: string; invoiceNo: string; branchName: string; branchAddress: string | null; branchPhone: string | null; cashierName: string; createdAt: string; businessDate: string | null;
+  customerName: string | null; customerMobile: string | null;
   subtotal: string; discountAmount: string; tipAmount: string; tipStaffName: string | null; total: string; changeDue: string | null;
-  items: { id: string; name: string; kind: string; quantity: string; lineTotal: string; discountAmount: string; netAmount: string | null; staffName: string | null; commissionAmount: string }[];
+  items: { id: string; name: string; kind: string; quantity: string; unitPrice: string; lineTotal: string; discountAmount: string; netAmount: string | null; staffName: string | null; commissionAmount: string }[];
   payments: { id: string; paymentTypeName: string; amount: string; reference: string | null }[];
 }
 
@@ -614,9 +616,16 @@ interface Invoice {
 function InvoiceModal({ id, money, onClose }: { id: string | null; money: (v: number) => string; onClose: () => void }) {
   const q = useQuery({ queryKey: ['pos', 'sale', id], queryFn: () => api.get<Invoice>(`/api/pos/sales/${id}`), enabled: !!id });
   const s = q.data;
+  const me = useTenantMe();
   const m = (v: string | number | null) => money(Number(v ?? 0));
+  const footer = (
+    <>
+      <Button variant="secondary" onClick={onClose}>Close</Button>
+      <Button icon={<Printer className="h-4 w-4" />} disabled={!s} onClick={() => s && printReceipt(s, me.tenant.name, me.tenant.currency)}>Print (80mm)</Button>
+    </>
+  );
   return (
-    <Modal open={!!id} onClose={onClose} title={s ? `Invoice ${s.invoiceNo}` : 'Invoice'} size="lg" footer={<Button variant="secondary" onClick={onClose}>Close</Button>}>
+    <Modal open={!!id} onClose={onClose} title={s ? `Invoice ${s.invoiceNo}` : 'Invoice'} size="lg" footer={footer}>
       {q.isLoading ? <Spinner /> : q.isError ? <ErrorState error={q.error} /> : s && (
         <div className="space-y-4 text-sm">
           <div className="grid grid-cols-2 gap-x-6 gap-y-1 text-slate-600 sm:grid-cols-4">

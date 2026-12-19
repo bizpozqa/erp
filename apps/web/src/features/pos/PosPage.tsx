@@ -11,6 +11,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, Button, EmptyState, ErrorState, Field, Forbidden, Input, Modal, Select, Spinner, toast } from '../../components/ui';
 import { useDebounced } from '../../lib/hooks';
 import { api, ApiError } from '../../lib/api';
+import { printReceipt } from '../../lib/receipt';
 import { DayOpenScreen, useShift } from './Shift';
 import { useAuth, useTenantMe } from '../../lib/auth';
 
@@ -24,7 +25,7 @@ interface Line { key: number; item: Item; qty: number; staff: Staff | null; pric
 const unitOf = (l: Line) => { const n = Number(l.price); return l.price.trim() !== '' && Number.isFinite(n) && n >= 0 ? cents(n) : NaN; };
 interface Customer { id: string; name: string; mobile: string }
 interface Sale {
-  id: string; invoiceNo: string; branchName: string; cashierName: string; createdAt: string; subtotal: string; discountAmount: string; total: string;
+  id: string; invoiceNo: string; branchName: string; branchAddress?: string | null; branchPhone?: string | null; cashierName: string; createdAt: string; subtotal: string; discountAmount: string; total: string;
   customerName: string | null; customerMobile: string | null;
   paymentTypeName: string; paymentReference: string | null; amountReceived: string | null; changeDue: string | null; tipAmount: string; tipStaffName: string | null;
   payments: { id: string; paymentTypeName: string; amount: string; reference: string | null }[];
@@ -244,7 +245,7 @@ export function PosPage() {
           }}
         />
       )}
-      <SavedNotice sale={done} fmt={fmt} company={me.tenant.name} onClose={closeDone} />
+      <SavedNotice sale={done} fmt={fmt} company={me.tenant.name} currency={cur} onClose={closeDone} />
     </div>
   );
 }
@@ -600,32 +601,11 @@ function CheckoutModal({ cart, customer, subtotal, catalog, fmt, onClose, onDone
   );
 }
 
-/** Opens the receipt in a small window and prints it. */
-function printReceipt(sale: Sale, fmt: (n: number | string) => string, company: string) {
-  const tip = Number(sale.tipAmount);
-    const w = window.open('', '_blank', 'width=380,height=600');
-    if (!w) return toast.error('Allow pop-ups to print the receipt.');
-    const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
-    const row = (a: string, b: string, bold = false) => `<tr><td>${bold ? `<b>${a}</b>` : a}</td><td></td><td class="r">${bold ? `<b>${b}</b>` : b}</td></tr>`;
-    const rows = sale.items.map((i) => `<tr><td>${esc(i.name)}${i.staffName ? `<br><small>Staff: ${esc(i.staffName)}</small>` : ''}</td><td>${Number(i.quantity)}</td><td class="r">${esc(fmt(i.lineTotal))}</td></tr>`).join('');
-    const pays = sale.payments.map((p) => row(`Paid by ${esc(p.paymentTypeName)}${p.reference ? ` (${esc(p.reference)})` : ''}`, esc(fmt(p.amount)))).join('');
-    w.document.write(`<!doctype html><title>${esc(sale.invoiceNo)}</title><style>body{font:13px system-ui;margin:16px}table{width:100%;border-collapse:collapse}td{padding:4px 0;vertical-align:top}h1{font-size:16px;margin:0}.r{text-align:right}.t td{border-top:1px solid #000}</style>
-      <h1>${esc(company)}</h1><div>${esc(sale.branchName)}</div><div>${esc(sale.invoiceNo)} · ${esc(new Date(sale.createdAt).toLocaleString())}</div><div>Cashier: ${esc(sale.cashierName)}</div>${sale.customerName ? `<div>Customer: ${esc(sale.customerName)}${sale.customerMobile ? ` · ${esc(sale.customerMobile)}` : ''}</div>` : ''}<hr>
-      <table>${rows}<tr class="t"><td>Subtotal</td><td></td><td class="r">${esc(fmt(sale.subtotal))}</td></tr>
-      ${Number(sale.discountAmount) ? row('Discount', `− ${esc(fmt(sale.discountAmount))}`) : ''}
-      ${tip ? row(`Tip${sale.tipStaffName ? ` (${esc(sale.tipStaffName)})` : ''}`, esc(fmt(tip))) : ''}
-      ${row('Total', esc(fmt(sale.total)), true)}${pays}
-      ${Number(sale.changeDue) ? row('Change', esc(fmt(sale.changeDue ?? 0))) : ''}</table><p style="text-align:center">Thank you!</p>`);
-    w.document.close();
-    w.focus();
-    w.print();
-}
-
 /**
  * After a sale the till is ready for the next customer at once; this notification at the
  * bottom confirms the invoice (and the change to give) and offers to print. It hides itself.
  */
-function SavedNotice({ sale, fmt, company, onClose }: { sale: Sale | null; fmt: (n: number | string) => string; company: string; onClose: () => void }) {
+function SavedNotice({ sale, fmt, company, currency, onClose }: { sale: Sale | null; fmt: (n: number | string) => string; company: string; currency: string; onClose: () => void }) {
   useEffect(() => {
     if (!sale) return;
     const t = setTimeout(onClose, 8000);
@@ -644,7 +624,7 @@ function SavedNotice({ sale, fmt, company, onClose }: { sale: Sale | null; fmt: 
           {change > 0 && <> · <span className="font-semibold text-green-300">Change {fmt(change)}</span></>}
         </p>
       </div>
-      <button type="button" onClick={() => printReceipt(sale, fmt, company)}
+      <button type="button" onClick={() => printReceipt(sale, company, currency)}
         className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-white/40 px-3 text-[13px] font-semibold hover:bg-white/10">
         <Printer className="h-4 w-4" /> Print
       </button>
