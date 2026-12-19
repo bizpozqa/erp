@@ -23,6 +23,7 @@ import { ModulePlaceholderPage } from './features/modules/ModulePlaceholderPage'
 import { ContactPage, FeaturesPage, HomePage, PricingPage } from './features/site/MarketingPages';
 import { SignupPage, VerifyEmailPage } from './features/site/SignupPages';
 import { PosPage } from './features/pos/PosPage';
+import { MySalesPage } from './features/pos/MySalesPage';
 import { ReportsPage } from './features/reports/ReportsPage';
 import { CashBookPage } from './features/cashbook/CashBookPage';
 import { AppsAdminPage } from './features/platform/AppsAdminPage';
@@ -144,6 +145,7 @@ export function App() {
         <Route path="modules" element={<ModuleOverviewPage />} />
         <Route path="modules/configuration" element={<Guard perm={P.modules.configure}><ModuleConfigPage /></Guard>} />
         <Route path="apps/pos" element={<PosPage />} />
+        <Route path="my-sales" element={<Guard perm={POS.open}><MySalesPage /></Guard>} />
         <Route path="apps/:key" element={<ModulePlaceholderPage />} />
         <Route path="reports" element={<Navigate to="/reports/sales" replace />} />
         <Route path="reports/sales" element={<Guard perm={POS.reports}><ReportsPage tab="sales" /></Guard>} />
