@@ -109,7 +109,7 @@ export function CatalogTab({ config }: { config: CatalogConfig }) {
       <div className="mb-3 flex flex-wrap justify-end gap-2">
         {can(config.perms.export) && <Button variant="secondary" icon={<Download className="h-4 w-4" />} loading={exporting} onClick={doExport}>Export</Button>}
         {can(config.perms.create) && <Button variant="secondary" icon={<Upload className="h-4 w-4" />} onClick={() => setImporting(true)}>Bulk upload (Excel)</Button>}
-        {can(config.perms.create) && <Button icon={<Plus className="h-4 w-4" />} onClick={() => setEditing(null)}>New {config.singular}</Button>}
+        {can(config.perms.create) && <Button icon={<Plus className="h-4 w-4" />} onClick={() => setEditing(null)}>{`New ${config.singular}`}</Button>}
       </div>
       <Card padded={false}>
         <Toolbar search={list.search} onSearch={list.setSearch} placeholder={config.searchHint}>

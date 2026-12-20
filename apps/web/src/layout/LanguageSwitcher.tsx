@@ -30,7 +30,7 @@ export function LanguageSwitcher() {
         <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
       </button>
       {open && (
-        <ul role="listbox" aria-label={t('Language')} className="absolute start-0 z-30 mt-1 w-48 rounded-xl border border-slate-200 bg-white py-1 shadow-lg">
+        <ul role="listbox" translate="no" aria-label={t('Language')} className="absolute start-0 z-30 mt-1 w-48 rounded-xl border border-slate-200 bg-white py-1 shadow-lg">
           {LANGUAGES.map((l) => (
             <li key={l.code}>
               <button

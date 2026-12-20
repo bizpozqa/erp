@@ -3,6 +3,7 @@
  * API call (/api/pos/reports/sales) for the chosen business days and branch, kept in the URL
  * so switching tabs keeps the filters.
  */
+import { currentLocale } from '../../lib/i18n';
 import { useQuery } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { Download, Eye, Printer } from 'lucide-react';
@@ -75,7 +76,7 @@ export const shift = (d: string, days: number) => {
   x.setUTCDate(x.getUTCDate() + days);
   return x.toISOString().slice(0, 10);
 };
-const fmtDay = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
+const fmtDay = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString(currentLocale(), { weekday: 'short', day: 'numeric', month: 'short' });
 
 /** Daily = today, Weekly = this week from Sunday, Monthly = this month. Custom = the From/To dates. */
 function presets(today: string) {

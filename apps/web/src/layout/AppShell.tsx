@@ -12,7 +12,7 @@ import { Breadcrumbs } from './Breadcrumbs';
 import { NotificationsBell } from './Notifications';
 import { LanguageSwitcher } from './LanguageSwitcher';
 import { Sidebar } from './Sidebar';
-import { useT } from '../lib/i18n';
+import { useDomTranslation, useLang, useT } from '../lib/i18n';
 
 function CompanyMark({ name, logoUrl }: { name: string; logoUrl: string | null }) {
   return (
@@ -32,6 +32,8 @@ export function AppShell() {
   const { logout } = useAuth();
   const nav = useNavigate();
   const t = useT();
+  useDomTranslation();
+  const lang = useLang();
   const [open, setOpen] = useState(false);
   // The menu is always hidden and slides in from the menu button. The POS till also gets a tighter layout.
   const focus = useLocation().pathname.startsWith('/apps/pos');
@@ -68,7 +70,7 @@ export function AppShell() {
             />
           </div>
         </header>
-        <main className={focus ? 'px-3 py-3 sm:px-4' : 'mx-auto max-w-7xl px-4 py-5 sm:px-6 sm:py-6'}>
+        <main key={lang} className={focus ? 'px-3 py-3 sm:px-4' : 'mx-auto max-w-7xl px-4 py-5 sm:px-6 sm:py-6'}>
           {me.restricted && (
             <div className="mb-4">
               <Alert tone="warning">Your subscription is {titleCase(me.subscriptionStatus).toLowerCase()}. Most features are paused until it is renewed. Contact the platform team to renew.</Alert>

@@ -1,11 +1,15 @@
 /**
- * Interface language (English, Arabic, Turkish). The choice is kept in this browser and applied
- * to <html lang dir>, so Arabic switches the whole layout to right-to-left.
+ * Interface language (English, Arabic, Turkish) for the signed-in app. The choice is kept in this
+ * browser and applied to <html lang dir>, so Arabic switches the whole layout to right-to-left.
  *
- * Text is translated by its English wording: t('Sign out'). Anything not in a dictionary yet
- * falls back to English, so screens can be translated step by step.
+ * Screens are written in English. While a signed-in layout is shown, useDomTranslation() watches
+ * the page and swaps every English text (and placeholder, title, aria-label) found in DICT for the
+ * chosen language, so new screens and server texts (menus, permissions) translate by adding a
+ * line to i18n-dict.ts. Anything inside an element with translate="no" is left alone, as is
+ * anything typed by users that is not in the dictionary. Texts not in the dictionary stay English.
  */
-import { useSyncExternalStore } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
+import { DICT, PATTERNS } from './i18n-dict';
 
 export type Lang = 'en' | 'ar' | 'tr';
 
@@ -28,17 +32,9 @@ function read(): Lang {
 
 let current: Lang = read();
 
-function apply(lang: Lang) {
-  const el = document.documentElement;
-  el.lang = lang;
-  el.dir = LANGUAGES.find((l) => l.code === lang)!.dir;
-}
-apply(current);
-
 export function setLang(lang: Lang) {
   current = lang;
   try { localStorage.setItem(KEY, lang); } catch { /* storage blocked */ }
-  apply(lang);
   listeners.forEach((l) => l());
 }
 
@@ -46,179 +42,119 @@ export function useLang(): Lang {
   return useSyncExternalStore((cb) => { listeners.add(cb); return () => listeners.delete(cb); }, () => current);
 }
 
-const AR: Record<string, string> = {
-  // Header and profile menu
-  'Open menu': 'فتح القائمة',
-  'Close menu': 'إغلاق القائمة',
-  'POS Billing': 'نقطة البيع',
-  'Company Owner': 'مالك الشركة',
-  'My profile': 'ملفي الشخصي',
-  'Change password': 'تغيير كلمة المرور',
-  'Help & support': 'المساعدة والدعم',
-  'Sign out': 'تسجيل الخروج',
-  Language: 'اللغة',
-  Close: 'إغلاق',
-  Home: 'الرئيسية',
-  Details: 'التفاصيل',
-  Notifications: 'الإشعارات',
-  'Mark all read': 'تعليم الكل كمقروء',
-  "You're all caught up.": 'لا توجد إشعارات جديدة.',
-  'Select branch': 'اختر الفرع',
-  'No branch assigned': 'لا يوجد فرع',
-  'All company branches': 'كل فروع الشركة',
-  'Your branches': 'فروعك',
-  'Platform admin': 'إدارة المنصة',
-  // Menu
-  Dashboard: 'لوحة التحكم',
-  Business: 'الأعمال',
-  'Company Profile': 'ملف الشركة',
-  Branches: 'الفروع',
-  'Users & Access': 'المستخدمون والصلاحيات',
-  Users: 'المستخدمون',
-  'Roles & Permissions': 'الأدوار والصلاحيات',
-  Masters: 'البيانات الأساسية',
-  Categories: 'الفئات',
-  Services: 'الخدمات',
-  Products: 'المنتجات',
-  Packages: 'الباقات',
-  'Payment Types': 'طرق الدفع',
-  Modules: 'التطبيقات',
-  Apps: 'التطبيقات',
-  Applications: 'التطبيقات',
-  'Module Configuration': 'إعدادات التطبيقات',
-  Settings: 'الإعدادات',
-  'General Settings': 'الإعدادات العامة',
-  Localization: 'اللغة والمنطقة',
-  'Security Settings': 'إعدادات الأمان',
-  Subscription: 'الاشتراك',
-  'Current Plan': 'الباقة الحالية',
-  'Subscription Details': 'تفاصيل الاشتراك',
-  Activity: 'النشاط',
-  'Audit Logs': 'سجل التدقيق',
-  'Login History': 'سجل الدخول',
-  Reports: 'التقارير',
-  'Sales Report': 'تقرير المبيعات',
-  'Staff wise Sales Report': 'المبيعات حسب الموظف',
-  'Sales Analysis': 'تحليل المبيعات',
-  'Staff Commission Report': 'تقرير عمولات الموظفين',
-  'Shift Report': 'تقرير الورديات',
-  'Daily Report': 'التقرير اليومي',
-  'My Sales Report': 'تقرير مبيعاتي',
-  'Cash Book': 'دفتر النقدية',
-  Inventory: 'المخزون',
-  Accounting: 'المحاسبة',
-  Sales: 'المبيعات',
-  Purchase: 'المشتريات',
-  HR: 'الموارد البشرية',
-  Payroll: 'الرواتب',
-  CRM: 'إدارة العملاء',
-  Restaurant: 'المطعم',
-  Laundry: 'المغسلة',
-  Retail: 'التجزئة',
-  // Platform admin menu
-  'Platform Dashboard': 'لوحة المنصة',
-  Companies: 'الشركات',
-  'Companies / Tenants': 'الشركات',
-  'Create New Company': 'إنشاء شركة جديدة',
-  'Company Status': 'حالة الشركات',
-  Subscriptions: 'الاشتراكات',
-  'Subscription Management': 'إدارة الاشتراكات',
-  'Plans & Packages': 'الباقات والخطط',
-  'Global User Management': 'إدارة المستخدمين',
-  System: 'النظام',
-  'Platform Settings': 'إعدادات المنصة',
-  'System Logs': 'سجلات النظام',
-  'System Notifications': 'إشعارات النظام',
-  'Support / Assistance': 'الدعم والمساعدة',
-};
+/* ---------- Lookup ---------- */
 
-const TR: Record<string, string> = {
-  'Open menu': 'Menüyü aç',
-  'Close menu': 'Menüyü kapat',
-  'POS Billing': 'POS Satış',
-  'Company Owner': 'Şirket Sahibi',
-  'My profile': 'Profilim',
-  'Change password': 'Şifre değiştir',
-  'Help & support': 'Yardım ve destek',
-  'Sign out': 'Çıkış yap',
-  Language: 'Dil',
-  Close: 'Kapat',
-  Home: 'Ana sayfa',
-  Details: 'Ayrıntılar',
-  Notifications: 'Bildirimler',
-  'Mark all read': 'Tümünü okundu say',
-  "You're all caught up.": 'Yeni bildirim yok.',
-  'Select branch': 'Şube seçin',
-  'No branch assigned': 'Atanmış şube yok',
-  'All company branches': 'Tüm şirket şubeleri',
-  'Your branches': 'Şubeleriniz',
-  'Platform admin': 'Platform yönetimi',
-  Dashboard: 'Gösterge Paneli',
-  Business: 'İşletme',
-  'Company Profile': 'Şirket Profili',
-  Branches: 'Şubeler',
-  'Users & Access': 'Kullanıcılar ve Erişim',
-  Users: 'Kullanıcılar',
-  'Roles & Permissions': 'Roller ve İzinler',
-  Masters: 'Ana Veriler',
-  Categories: 'Kategoriler',
-  Services: 'Hizmetler',
-  Products: 'Ürünler',
-  Packages: 'Paketler',
-  'Payment Types': 'Ödeme Türleri',
-  Modules: 'Uygulamalar',
-  Apps: 'Uygulamalar',
-  Applications: 'Uygulamalar',
-  'Module Configuration': 'Uygulama Ayarları',
-  Settings: 'Ayarlar',
-  'General Settings': 'Genel Ayarlar',
-  Localization: 'Dil ve Bölge',
-  'Security Settings': 'Güvenlik Ayarları',
-  Subscription: 'Abonelik',
-  'Current Plan': 'Mevcut Plan',
-  'Subscription Details': 'Abonelik Ayrıntıları',
-  Activity: 'Etkinlik',
-  'Audit Logs': 'Denetim Kayıtları',
-  'Login History': 'Giriş Geçmişi',
-  Reports: 'Raporlar',
-  'Sales Report': 'Satış Raporu',
-  'Staff wise Sales Report': 'Personele Göre Satış',
-  'Sales Analysis': 'Satış Analizi',
-  'Staff Commission Report': 'Personel Prim Raporu',
-  'Shift Report': 'Vardiya Raporu',
-  'Daily Report': 'Günlük Rapor',
-  'My Sales Report': 'Satışlarım',
-  'Cash Book': 'Kasa Defteri',
-  Inventory: 'Stok',
-  Accounting: 'Muhasebe',
-  Sales: 'Satış',
-  Purchase: 'Satın Alma',
-  HR: 'İnsan Kaynakları',
-  Payroll: 'Bordro',
-  CRM: 'Müşteri İlişkileri',
-  Restaurant: 'Restoran',
-  Laundry: 'Çamaşırhane',
-  Retail: 'Perakende',
-  'Platform Dashboard': 'Platform Paneli',
-  Companies: 'Şirketler',
-  'Companies / Tenants': 'Şirketler',
-  'Create New Company': 'Yeni Şirket Oluştur',
-  'Company Status': 'Şirket Durumu',
-  Subscriptions: 'Abonelikler',
-  'Subscription Management': 'Abonelik Yönetimi',
-  'Plans & Packages': 'Planlar ve Paketler',
-  'Global User Management': 'Kullanıcı Yönetimi',
-  System: 'Sistem',
-  'Platform Settings': 'Platform Ayarları',
-  'System Logs': 'Sistem Kayıtları',
-  'System Notifications': 'Sistem Bildirimleri',
-  'Support / Assistance': 'Destek',
-};
+const PERMISSION_VERBS = new Set(['View', 'Create', 'Edit', 'Delete', 'Export', 'Import', 'Manage', 'Configure', 'Approve']);
 
-const DICTS: Record<Lang, Record<string, string>> = { en: {}, ar: AR, tr: TR };
+function lookup(text: string, lang: Lang): string | null {
+  if (lang === 'en') return null;
+  const i = lang === 'ar' ? 0 : 1;
+  const hit = DICT[text];
+  if (hit) return hit[i];
+  for (const [re, fn] of PATTERNS) {
+    const m = re.exec(text);
+    const r = m && fn(m);
+    if (r) return r[i];
+  }
+  // Permission labels built on the server: "View branches", "Create payment types".
+  const m = /^(\w+) (.+)$/.exec(text);
+  if (m && PERMISSION_VERBS.has(m[1])) {
+    const verb = DICT[m[1]]?.[i];
+    const noun = DICT[m[2][0].toUpperCase() + m[2].slice(1)]?.[i] ?? DICT[m[2]]?.[i];
+    if (verb && noun) return lang === 'ar' ? `${verb} ${noun}` : `${noun}: ${verb.toLocaleLowerCase('tr')}`;
+  }
+  return null;
+}
 
-/** Returns t(), which translates English text into the chosen language (English when missing). */
+/** Locale for dates and numbers in the chosen language (Western digits). */
+export function currentLocale(): string | undefined {
+  return current === 'ar' ? 'ar-u-nu-latn' : current === 'tr' ? 'tr' : undefined;
+}
+
+/** Translates English text into the chosen language (English when missing). For text in code, such as toasts. */
 export function useT() {
   const lang = useLang();
-  return (text: string) => DICTS[lang][text] ?? text;
+  return (text: string) => lookup(text, lang) ?? text;
+}
+
+/* ---------- Page translation ---------- */
+
+const ATTRS = ['placeholder', 'title', 'aria-label'] as const;
+// What each text node / attribute said in English, and what we last wrote, to tell our writes from React's.
+const textState = new WeakMap<Text, { en: string; out: string }>();
+const attrState = new WeakMap<Element, Record<string, { en: string; out: string }>>();
+
+function skip(el: Element | null): boolean {
+  return !!el?.closest('[translate="no"], script, style, textarea, [contenteditable="true"]');
+}
+
+function translateText(node: Text, lang: Lang) {
+  const value = node.nodeValue ?? '';
+  let st = textState.get(node);
+  if (!st || value !== st.out) {
+    st = { en: value, out: value }; // new, or changed by React: this is the English source
+    textState.set(node, st);
+  }
+  const core = st.en.trim();
+  if (!core || !/[A-Za-z]/.test(core)) return;
+  const tr = skip(node.parentElement) ? null : lookup(core, lang);
+  const next = tr != null ? st.en.replace(core, tr) : st.en;
+  if (next !== value) {
+    st.out = next;
+    node.nodeValue = next;
+  }
+}
+
+function translateAttrs(el: Element, lang: Lang) {
+  let rec = attrState.get(el);
+  for (const a of ATTRS) {
+    const value = el.getAttribute(a);
+    if (value == null) continue;
+    if (!rec) { rec = {}; attrState.set(el, rec); }
+    let st = rec[a];
+    if (!st || value !== st.out) st = rec[a] = { en: value, out: value };
+    const tr = skip(el) ? null : lookup(st.en.trim(), lang);
+    const next = tr ?? st.en;
+    if (next !== value) {
+      st.out = next;
+      el.setAttribute(a, next);
+    }
+  }
+}
+
+function translateTree(root: Node, lang: Lang) {
+  if (root.nodeType === Node.TEXT_NODE) return translateText(root as Text, lang);
+  if (root.nodeType !== Node.ELEMENT_NODE) return;
+  translateAttrs(root as Element, lang);
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    if (n.nodeType === Node.TEXT_NODE) translateText(n as Text, lang);
+    else translateAttrs(n as Element, lang);
+  }
+}
+
+/** Used by the signed-in layouts: sets <html lang dir> and keeps the page in the chosen language. */
+export function useDomTranslation() {
+  const lang = useLang();
+  useEffect(() => {
+    const html = document.documentElement;
+    html.lang = lang;
+    html.dir = LANGUAGES.find((l) => l.code === lang)!.dir;
+    translateTree(document.body, lang);
+    const obs = new MutationObserver((list) => {
+      for (const m of list) {
+        if (m.type === 'characterData') translateText(m.target as Text, lang);
+        else if (m.type === 'attributes') translateAttrs(m.target as Element, lang);
+        else m.addedNodes.forEach((n) => translateTree(n, lang));
+      }
+    });
+    obs.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: [...ATTRS] });
+    return () => {
+      obs.disconnect();
+      // Leaving the signed-in app (sign out, public pages): back to English, left to right.
+      translateTree(document.body, 'en');
+      html.lang = 'en';
+      html.dir = 'ltr';
+    };
+  }, [lang]);
 }
