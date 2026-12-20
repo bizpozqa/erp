@@ -45,6 +45,7 @@ export const DICT: Record<string, [ar: string, tr: string]> = {
   "Current Plan": ["الباقة الحالية", "Mevcut Plan"],
   "Subscription Details": ["تفاصيل الاشتراك", "Abonelik Ayrıntıları"],
   "Activity": ["النشاط", "Etkinlik"],
+  "Activity Log": ["سجل النشاط", "Etkinlik Günlüğü"],
   "Audit Logs": ["سجل التدقيق", "Denetim Kayıtları"],
   "Login History": ["سجل الدخول", "Giriş Geçmişi"],
   "Reports": ["التقارير", "Raporlar"],

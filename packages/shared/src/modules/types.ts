@@ -21,6 +21,8 @@ export interface NavItem {
   /** Permission needed to see this entry. Group headers are visible if any child is. */
   permission?: string;
   children?: NavItem[];
+  /** Top-level sidebar block (1 = daily work, 2 = setup, 3 = account). A divider is drawn where it changes. Defaults to 1. */
+  section?: number;
 }
 
 /**

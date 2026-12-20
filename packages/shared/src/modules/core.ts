@@ -45,6 +45,7 @@ export const coreModule: ModuleManifest = {
     {
       key: 'business',
       label: 'Business',
+      section: 2,
       icon: 'Building2',
       children: [
         { key: 'company', label: 'Company Profile', path: '/business/company', permission: P.company.view },
@@ -54,6 +55,7 @@ export const coreModule: ModuleManifest = {
     {
       key: 'masters',
       label: 'Masters',
+      section: 2,
       icon: 'Database',
       children: [
         { key: 'master-categories', label: 'Categories', path: '/masters/categories', permission: P.categories.view },
@@ -68,6 +70,7 @@ export const coreModule: ModuleManifest = {
     {
       key: 'modules',
       label: 'Modules',
+      section: 2,
       icon: 'Boxes',
       children: [
         // Every store user sees the Apps page; switching apps on/off still needs modules.configure.
@@ -78,6 +81,7 @@ export const coreModule: ModuleManifest = {
     {
       key: 'settings',
       label: 'Settings',
+      section: 2,
       icon: 'Settings',
       children: [
         { key: 'settings-general', label: 'General Settings', path: '/settings/general', permission: P.settingsGeneral.view },
@@ -88,6 +92,7 @@ export const coreModule: ModuleManifest = {
     {
       key: 'subscription',
       label: 'Subscription',
+      section: 3,
       icon: 'CreditCard',
       children: [
         { key: 'current-plan', label: 'Current Plan', path: '/subscription/plan', permission: P.subscription.view },
@@ -96,7 +101,8 @@ export const coreModule: ModuleManifest = {
     },
     {
       key: 'activity',
-      label: 'Activity',
+      label: 'Activity Log',
+      section: 3,
       icon: 'Activity',
       children: [
         { key: 'audit-logs', label: 'Audit Logs', path: '/activity/audit', permission: P.audit.view },
