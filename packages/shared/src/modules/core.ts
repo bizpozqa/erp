@@ -57,7 +57,6 @@ export const coreModule: ModuleManifest = {
       icon: 'Users',
       children: [
         { key: 'users', label: 'Users', path: '/access/users', permission: P.users.view },
-        { key: 'roles', label: 'Roles & Permissions', path: '/access/roles', permission: P.roles.view },
       ],
     },
     {
@@ -71,6 +70,7 @@ export const coreModule: ModuleManifest = {
         { key: 'master-packages', label: 'Packages', path: '/masters/packages', permission: P.packages.view },
         { key: 'master-payment-types', label: 'Payment Types', path: '/masters/payment-types', permission: P.paymentTypes.view },
         { key: 'master-users', label: 'Users', path: '/masters/users', permission: P.users.view },
+        { key: 'roles', label: 'Roles & Permissions', path: '/access/roles', permission: P.roles.view },
       ],
     },
     {
