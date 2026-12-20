@@ -36,6 +36,7 @@ export const posModule: ModuleManifest = {
     { key: 'pos-my-sales', label: 'My Sales Report', path: '/my-sales', icon: 'BarChart3', permission: POS.open },
   ],
   menus: [
+    { key: 'cashbook', label: 'Cash Book', path: '/cashbook', icon: 'Wallet', permission: POS.cashbook },
     {
       key: 'reports',
       label: 'Reports',
@@ -49,6 +50,5 @@ export const posModule: ModuleManifest = {
         { key: 'report-daily', label: 'Daily Report', path: '/reports/daily', permission: POS.reports },
       ],
     },
-    { key: 'cashbook', label: 'Cash Book', path: '/cashbook', icon: 'Wallet', permission: POS.cashbook },
   ],
 };

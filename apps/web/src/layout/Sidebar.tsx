@@ -73,7 +73,8 @@ export function Sidebar({ items, header, open, onClose, overlay = false, closeLa
         </div>
         <nav className="flex-1 overflow-y-auto px-3 py-4" aria-label="Main">
           <ul className="space-y-0.5">
-            {items.map((item) =>
+            {items.map((item, i) => [
+              i > 0 && (item.section ?? 1) !== (items[i - 1].section ?? 1) && <li key={`${item.key}-divider`} role="separator" className="!my-3 border-t border-slate-200" />,
               item.children ? (
                 <Group key={item.key} item={item} onNavigate={onClose} tr={translate} />
               ) : (
@@ -81,7 +82,7 @@ export function Sidebar({ items, header, open, onClose, overlay = false, closeLa
                   <Leaf item={item} onNavigate={onClose} tr={translate} />
                 </li>
               ),
-            )}
+            ])}
           </ul>
         </nav>
       </aside>
