@@ -52,14 +52,6 @@ export const coreModule: ModuleManifest = {
       ],
     },
     {
-      key: 'access',
-      label: 'Users & Access',
-      icon: 'Users',
-      children: [
-        { key: 'users', label: 'Users', path: '/access/users', permission: P.users.view },
-      ],
-    },
-    {
       key: 'masters',
       label: 'Masters',
       icon: 'Database',
