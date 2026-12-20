@@ -3,6 +3,7 @@
  * (open and closed cashier shifts, and Sales Analysis by business day, branch and staff),
  * laid out for a wide screen with KPI cards, a shifts table and charts side by side.
  */
+import { currentLocale } from '../../lib/i18n';
 import { useQuery } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { useState, type ReactNode } from 'react';
@@ -33,7 +34,7 @@ const td = 'whitespace-nowrap border-b border-slate-100 px-4 py-3 tabular-nums';
 const num = 'text-right';
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const hourLabel = (h: number) => `${h % 12 || 12} ${h < 12 ? 'AM' : 'PM'}`;
-const dayLabel = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric' });
+const dayLabel = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString(currentLocale(), { weekday: 'short', day: 'numeric' });
 
 export function SalesDashboard() {
   const me = useTenantMe();

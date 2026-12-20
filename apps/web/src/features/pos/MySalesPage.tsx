@@ -3,6 +3,7 @@
  * Bills = bills they rang up; Services, Service amount (after discount) and Commission = lines
  * where they are the staff member.
  */
+import { currentLocale } from '../../lib/i18n';
 import { useQuery } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { useState } from 'react';
@@ -34,7 +35,7 @@ export function MySalesPage() {
   const t = q.data?.totals;
   const dayLabel = (d: string) => {
     const x = new Date(`${d}T00:00:00`);
-    return { date: x.toLocaleDateString(undefined, { day: 'numeric', month: 'short' }), weekday: x.toLocaleDateString(undefined, { weekday: 'short' }) };
+    return { date: x.toLocaleDateString(currentLocale(), { day: 'numeric', month: 'short' }), weekday: x.toLocaleDateString(currentLocale(), { weekday: 'short' }) };
   };
   const th = 'px-2 py-2.5 text-right text-[11px] font-semibold uppercase tracking-wide text-slate-500 first:pl-3 first:text-left last:pr-3';
   const td = 'px-2 py-2.5 text-right tabular-nums first:pl-3 first:text-left last:pr-3';

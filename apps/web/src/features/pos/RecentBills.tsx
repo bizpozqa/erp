@@ -2,6 +2,7 @@
  * Recent bills tab on POS Billing: the bills of the cashier's open shift, newest first,
  * each with a View button that shows the receipt and can print it again.
  */
+import { currentLocale } from '../../lib/i18n';
 import { useQuery } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { Eye, Printer } from 'lucide-react';
@@ -26,7 +27,7 @@ export function RecentBills() {
   const q = useShiftBills();
   const [view, setView] = useState<string | null>(null);
   const fmt = (n: number | string) => `${me.tenant.currency} ${Number(n).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  const time = (d: string) => new Date(d).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  const time = (d: string) => new Date(d).toLocaleTimeString(currentLocale(), { hour: 'numeric', minute: '2-digit' });
   if (q.isLoading) return <Spinner />;
   if (q.error) return <ErrorState error={q.error} onRetry={q.refetch} />;
   const r = q.data!;

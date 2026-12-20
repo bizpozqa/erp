@@ -2,6 +2,7 @@
  * Phone dashboard for owners and managers: cashier shifts (Open / Closed) and Sales Analysis,
  * by business day (Today, Yesterday, Last Week, Custom) and branch, with the total sale on top.
  */
+import { currentLocale } from '../../lib/i18n';
 import { useQuery } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { ChevronDown } from 'lucide-react';
@@ -138,7 +139,7 @@ interface Analysis {
 }
 
 const hourLabel = (h: number) => `${h % 12 || 12} ${h < 12 ? 'AM' : 'PM'}`;
-const dayLabel = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric' });
+const dayLabel = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString(currentLocale(), { weekday: 'short', day: 'numeric' });
 
 function Analysis({ from, to, branchId, staffId, setStaffId, money, hourly }: {
   from: string; to: string; branchId: string; staffId: string; setStaffId: (v: string) => void; money: (v: number) => string; hourly: boolean;

@@ -8,13 +8,15 @@ import { titleCase } from '../lib/format';
 import { Breadcrumbs } from './Breadcrumbs';
 import { LanguageSwitcher } from './LanguageSwitcher';
 import { Sidebar } from './Sidebar';
-import { useT } from '../lib/i18n';
+import { useDomTranslation, useLang, useT } from '../lib/i18n';
 
 export function PlatformShell() {
   const { me, logout } = useAuth();
   const p = me as PlatformMe;
   const nav = useNavigate();
   const t = useT();
+  useDomTranslation();
+  const lang = useLang();
   const [open, setOpen] = useState(false);
   return (
     <div className="min-h-screen">
@@ -58,7 +60,7 @@ export function PlatformShell() {
             />
           </div>
         </header>
-        <main className="mx-auto max-w-7xl px-4 py-5 sm:px-6 sm:py-6">
+        <main key={lang} className="mx-auto max-w-7xl px-4 py-5 sm:px-6 sm:py-6">
           <Breadcrumbs nav={p.navigation} home="/admin" />
           <Outlet />
         </main>

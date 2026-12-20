@@ -8,7 +8,7 @@ import { useEffect, useState } from 'react';
 import { Alert, Button, Modal, Spinner } from '../../components/ui';
 import { api } from '../../lib/api';
 import { useTenantMe } from '../../lib/auth';
-import { useT } from '../../lib/i18n';
+import { currentLocale, useT } from '../../lib/i18n';
 
 export interface ShiftInfo { id: string; businessDate: string; openedAt: string; userName: string }
 interface Top { name: string; quantity: number; amount: number }
@@ -36,7 +36,7 @@ function useNow() {
   return now;
 }
 
-const timeOf = (d: Date | string) => new Date(d).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+const timeOf = (d: Date | string) => new Date(d).toLocaleTimeString(currentLocale(), { hour: '2-digit', minute: '2-digit' });
 
 /** Covers the till until the day is opened. Shows today's date and a live clock. */
 export function DayOpenScreen() {
@@ -52,8 +52,8 @@ export function DayOpenScreen() {
     <div className="fixed inset-x-0 bottom-0 top-14 z-[15] flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Day open">
       <div className="w-full max-w-sm rounded-2xl bg-white px-6 py-7 text-center shadow-2xl">
         <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{branch} · {me.user.fullName}</p>
-        <p className="mt-3 text-5xl font-extrabold tabular-nums text-slate-900">{now.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</p>
-        <p className="mt-1 text-[15px] text-slate-600">{now.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</p>
+        <p className="mt-3 text-5xl font-extrabold tabular-nums text-slate-900">{now.toLocaleTimeString(currentLocale(), { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</p>
+        <p className="mt-1 text-[15px] text-slate-600">{now.toLocaleDateString(currentLocale(), { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</p>
         {open.error && <div className="mt-4 text-left"><Alert tone="error">{(open.error as Error).message}</Alert></div>}
         <button type="button" onClick={() => open.mutate()} disabled={open.isPending}
           className="mt-6 h-14 w-full rounded-xl bg-green-600 text-lg font-extrabold text-white hover:bg-green-700 disabled:opacity-60">

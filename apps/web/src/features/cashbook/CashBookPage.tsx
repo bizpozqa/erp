@@ -3,6 +3,7 @@
  * sales flows in (green), Add puts cash in (green), Reduce takes cash out (red), and the
  * Daily Closing at the bottom is what should be in the drawer.
  */
+import { currentLocale } from '../../lib/i18n';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { ChevronLeft, ChevronRight, Minus, Pencil, Plus, Trash2 } from 'lucide-react';
@@ -27,7 +28,7 @@ const shiftDay = (d: string, days: number) => {
   x.setUTCDate(x.getUTCDate() + days);
   return x.toISOString().slice(0, 10);
 };
-const longDay = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+const longDay = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString(currentLocale(), { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 
 export function CashBookPage() {
   const me = useTenantMe();
