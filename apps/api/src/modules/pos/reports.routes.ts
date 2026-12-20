@@ -78,7 +78,7 @@ export async function salesReport(a: TenantUserContext, input: unknown) {
       ? await tx.select({
         saleId: posSaleItems.saleId, itemId: posSaleItems.itemId, kind: posSaleItems.kind, name: posSaleItems.name,
         quantity: posSaleItems.quantity, lineTotal: posSaleItems.lineTotal, staffUserId: posSaleItems.staffUserId, staffName: posSaleItems.staffName,
-        category: categories.name,
+        commission: posSaleItems.commissionAmount, category: categories.name,
       })
         .from(posSaleItems)
         .leftJoin(catalogItems, eq(catalogItems.id, posSaleItems.itemId))
@@ -127,11 +127,12 @@ export async function salesReport(a: TenantUserContext, input: unknown) {
       h.bills += 1; h.net += Number(s.subtotal) - Number(s.discount); byHour.set(s.hour, h);
     }
 
-    // Staff: services and packages done (by the staff member chosen on the line) and tips given to them.
-    type StaffRow = { userId: string; name: string; services: number; packages: number; products: number; bills: Set<string>; amount: number; tips: number };
+    // Staff: services and packages done (by the staff member chosen on the line), the commission
+    // earned on them (worked out when the bill was made) and tips given to them.
+    type StaffRow = { userId: string; name: string; services: number; packages: number; products: number; bills: Set<string>; amount: number; commission: number; tips: number };
     const staff = new Map<string, StaffRow>();
     const staffRow = (id: string, name: string) => {
-      const r = staff.get(id) ?? { userId: id, name, services: 0, packages: 0, products: 0, bills: new Set<string>(), amount: 0, tips: 0 };
+      const r = staff.get(id) ?? { userId: id, name, services: 0, packages: 0, products: 0, bills: new Set<string>(), amount: 0, commission: 0, tips: 0 };
       staff.set(id, r);
       return r;
     };
@@ -153,9 +154,22 @@ export async function salesReport(a: TenantUserContext, input: unknown) {
       if (i.kind === 'service') r.services += qty; else if (i.kind === 'package') r.packages += qty; else r.products += qty;
       r.bills.add(i.saleId);
       r.amount += Number(i.lineTotal);
+      r.commission += Number(i.commission ?? 0);
     }
     for (const s of sales) {
       if (s.tipStaffUserId && Number(s.tip) > 0) staffRow(s.tipStaffUserId, s.tipStaffName ?? 'Staff').tips += Number(s.tip);
+    }
+
+    // Daily Report: services and packages sold per business day (all lines, with or without staff).
+    const saleDay = new Map(sales.map((s) => [s.id, s.businessDate!]));
+    const dayCounts = new Map<string, { services: number; packages: number }>();
+    for (const i of items) {
+      if (i.kind !== 'service' && i.kind !== 'package') continue;
+      const d = saleDay.get(i.saleId);
+      if (!d) continue;
+      const c = dayCounts.get(d) ?? { services: 0, packages: 0 };
+      if (i.kind === 'service') c.services += Number(i.quantity); else c.packages += Number(i.quantity);
+      dayCounts.set(d, c);
     }
 
     const sortByAmount = <T extends { amount: number }>(rows: T[]) => rows.sort((x, y) => y.amount - x.amount);
@@ -164,14 +178,14 @@ export async function salesReport(a: TenantUserContext, input: unknown) {
       from, to, today, branchId: q.branchId ?? null,
       paymentTypes: [...paymentType.entries()].filter(([id]) => types.some((t) => t.id === id) || usedTypes.has(id)).map(([id, name]) => ({ id, name })),
       totals: { ...rounded(totals), averageBill: totals.bills ? cents(totals.net / totals.bills) : 0 },
-      days: [...byDay.entries()].map(([date, m]) => ({ date, ...rounded(m) })),
+      days: [...byDay.entries()].map(([date, m]) => ({ date, ...rounded(m), services: dayCounts.get(date)?.services ?? 0, packages: dayCounts.get(date)?.packages ?? 0 })),
       bills: sales.slice(-BILL_LIMIT).reverse().map((s) => ({
         id: s.id, invoiceNo: invoiceNo(s.number), businessDate: s.businessDate, createdAt: s.createdAt, time: s.localTime, branchName: s.branchName, cashierName: s.cashierName,
         paidBy: Object.keys(paidBy.get(s.id) ?? {}).map((k) => paymentType.get(k)).join(' + ') || s.paymentTypeName,
         discount: cents(Number(s.discount)), tip: cents(Number(s.tip)), total: cents(Number(s.total)),
       })),
       billsShown: Math.min(sales.length, BILL_LIMIT),
-      staff: sortByAmount([...staff.values()].map((r) => ({ ...r, bills: r.bills.size, amount: cents(r.amount), tips: cents(r.tips) }))),
+      staff: sortByAmount([...staff.values()].map((r) => ({ ...r, bills: r.bills.size, amount: cents(r.amount), commission: cents(r.commission), tips: cents(r.tips) }))),
       cashiers: [...byCashier.entries()].map(([userId, c]) => ({ userId, name: c.name, days: c.days.size, ...rounded(c) })).sort((x, y) => y.net - x.net),
       byType: (['service', 'product', 'package'] as const).map((kind) => {
         const r = group((i) => (i.kind === kind ? kind : null)).get(kind);

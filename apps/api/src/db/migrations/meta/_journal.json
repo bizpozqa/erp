@@ -113,6 +113,41 @@
       "when": 1797456000000,
       "tag": "0015_cashier_discount",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1797457000000,
+      "tag": "0016_open_price",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1797458000000,
+      "tag": "0017_favorite_services",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1797459000000,
+      "tag": "0018_user_sort_order",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1797461000000,
+      "tag": "0020_cash_book",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1797462000000,
+      "tag": "0021_tip_default",
+      "breakpoints": true
     }
   ]
 }

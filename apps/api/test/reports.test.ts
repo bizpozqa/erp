@@ -55,7 +55,7 @@ describe('Sales report', () => {
     expect(r.totals.payments).toEqual({ [pay.CARD]: 1000, [pay.CASH]: 520, [pay.FAWRAN]: 3000 });
     expect(r.paymentTypes.map((p: any) => p.name)).toEqual(['Cash', 'Card', 'Fawran']);
     expect(r.days).toHaveLength(1);
-    expect(r.days[0]).toMatchObject({ date: r.today, bills: 2, net: 4500 });
+    expect(r.days[0]).toMatchObject({ date: r.today, bills: 2, net: 4500, services: 1, packages: 1 });
     expect(r.bills.map((b: any) => b.paidBy)).toEqual(['Fawran', 'Card + Cash']);
   });
 
@@ -125,7 +125,7 @@ describe('Access', () => {
   it('shows the Reports menu to those who may see it', async () => {
     const menu = (s: any) => s.me.navigation.find((n: any) => n.key === 'reports');
     const o = menu(await login(app, 'ACME', 'acme.owner'));
-    expect(o.children.map((c: any) => c.label)).toEqual(['Sales Report', 'Staff wise Sales Report', 'Sales Analysis', 'Staff Commission Report', 'Shift Report']);
+    expect(o.children.map((c: any) => c.label)).toEqual(['Sales Report', 'Staff wise Sales Report', 'Sales Analysis', 'Staff Commission Report', 'Shift Report', 'Daily Report']);
     expect(menu(await login(app, 'ACME', 'acme.cashier'))).toBeUndefined();
   });
 });

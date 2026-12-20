@@ -34,7 +34,7 @@ function staffOfBranch(tx: Tx, a: TenantUserContext, branchId: string) {
       eq(users.tenantId, a.tenantId), isNull(users.deletedAt), eq(users.status, 'active'),
       or(eq(users.isOwner, true), eq(users.allBranches, true), sql`exists (select 1 from user_branch_access x where x.user_id = "users"."id" and x.branch_id = ${branchId})`),
     ))
-    .orderBy(asc(users.fullName));
+    .orderBy(asc(users.sortOrder), asc(users.fullName));
 }
 
 type Shift = typeof posShifts.$inferSelect;
@@ -155,6 +155,88 @@ export default async function posRoutes(app: FastifyInstance) {
     });
   });
 
+  /**
+   * Recent bills for the Recent bills tab: the bills of the user's open shift, newest first.
+   * Users who do not work in shifts see their own bills from today at this branch.
+   */
+  app.get('/shift/bills', { preHandler: [requirePermission(POS.open)] }, async (req) => {
+    const a = userCtx(req);
+    return withTenant(a.tenantId, async (tx) => {
+      const branchId = await activeBranch(tx, a);
+      let where;
+      let openedAt: Date | null = null;
+      if (needsShift(a)) {
+        const sh = await openShift(tx, a, branchId);
+        if (!sh) return { openedAt: null, bills: [], count: 0, total: 0 };
+        openedAt = sh.openedAt;
+        where = and(eq(posSales.tenantId, a.tenantId), eq(posSales.shiftId, sh.id), eq(posSales.status, 'completed'));
+      } else {
+        where = and(
+          eq(posSales.tenantId, a.tenantId), eq(posSales.branchId, branchId), eq(posSales.cashierUserId, a.userId), eq(posSales.status, 'completed'),
+          sql`(${posSales.createdAt} at time zone coalesce(${branches.timezone}, ${tenants.timezone}, 'UTC'))::date = (now() at time zone coalesce(${branches.timezone}, ${tenants.timezone}, 'UTC'))::date`,
+        );
+      }
+      const rows = await tx
+        .select({
+          id: posSales.id, number: posSales.number, createdAt: posSales.createdAt, total: posSales.total,
+          customerName: posSales.customerName, paymentTypeName: posSales.paymentTypeName,
+          items: sql<number>`(select coalesce(sum(i.quantity), 0)::float from pos_sale_items i where i.sale_id = ${posSales.id})`,
+          payments: sql<string[]>`(select coalesce(array_agg(p.payment_type_name order by p.position), '{}') from pos_sale_payments p where p.sale_id = ${posSales.id})`,
+        })
+        .from(posSales)
+        .innerJoin(branches, eq(branches.id, posSales.branchId))
+        .innerJoin(tenants, eq(tenants.id, posSales.tenantId))
+        .where(where)
+        .orderBy(desc(posSales.number))
+        .limit(200);
+      const bills = rows.map((r) => ({ ...r, invoiceNo: invoiceNo(r.number), payments: r.payments.length ? [...new Set(r.payments)] : [r.paymentTypeName] }));
+      return { openedAt, bills, count: bills.length, total: cents(bills.reduce((acc, b) => acc + Number(b.total), 0)) };
+    });
+  });
+
+  /**
+   * My Sales Report: one row per business day for the signed-in user.
+   * bills = bills they rang up; services, service amount (after discount) and commission = lines where they are the staff.
+   */
+  const myQuery = z.object({
+    from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a date like 2026-12-14'),
+    to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a date like 2026-12-14'),
+  });
+  app.get('/my-report', { preHandler: [requirePermission(POS.open)] }, async (req) => {
+    const a = userCtx(req);
+    const q = parse(myQuery, req.query);
+    if (q.from > q.to) throw badRequest('The start date is after the end date.');
+    return withTenant(a.tenantId, async (tx) => {
+      const day = sql<string>`coalesce(${posSales.businessDate}, (${posSales.createdAt} at time zone coalesce(${tenants.timezone}, 'UTC'))::date)`;
+      const inRange = and(eq(posSales.tenantId, a.tenantId), eq(posSales.status, 'completed'), sql`${day} between ${q.from}::date and ${q.to}::date`);
+      const billRows = await tx
+        .select({ day: sql<string>`${day}::text`, bills: sql<number>`count(*)::int` })
+        .from(posSales).innerJoin(tenants, eq(tenants.id, posSales.tenantId))
+        .where(and(inRange, eq(posSales.cashierUserId, a.userId)))
+        .groupBy(day);
+      const lineRows = await tx
+        .select({
+          day: sql<string>`${day}::text`,
+          services: sql<number>`coalesce(sum(case when ${posSaleItems.kind} = 'service' then ${posSaleItems.quantity} else 0 end), 0)::float`,
+          amount: sql<number>`coalesce(sum(case when ${posSaleItems.kind} = 'service' then coalesce(${posSaleItems.netAmount}, ${posSaleItems.lineTotal}) else 0 end), 0)::float`,
+          commission: sql<number>`coalesce(sum(${posSaleItems.commissionAmount}), 0)::float`,
+        })
+        .from(posSaleItems)
+        .innerJoin(posSales, eq(posSales.id, posSaleItems.saleId))
+        .innerJoin(tenants, eq(tenants.id, posSales.tenantId))
+        .where(and(inRange, eq(posSaleItems.staffUserId, a.userId)))
+        .groupBy(day);
+      const byDay = new Map<string, { date: string; bills: number; services: number; amount: number; commission: number }>();
+      const row = (d: string) => byDay.get(d) ?? byDay.set(d, { date: d, bills: 0, services: 0, amount: 0, commission: 0 }).get(d)!;
+      for (const r of billRows) row(r.day).bills = r.bills;
+      for (const r of lineRows) Object.assign(row(r.day), { services: Number(r.services), amount: cents(Number(r.amount)), commission: cents(Number(r.commission)) });
+      const days = [...byDay.values()].sort((x, y) => (x.date < y.date ? 1 : -1));
+      const totals = days.reduce((t, d) => ({ bills: t.bills + d.bills, services: t.services + d.services, amount: cents(t.amount + d.amount), commission: cents(t.commission + d.commission) }),
+        { bills: 0, services: 0, amount: 0, commission: 0 });
+      return { from: q.from, to: q.to, name: a.user.fullName, days, totals };
+    });
+  });
+
   /** Everything the billing screen needs in one call. */
   app.get('/catalog', { preHandler: [requirePermission(POS.open)] }, async (req) => {
     const a = userCtx(req);
@@ -173,7 +255,7 @@ export default async function posRoutes(app: FastifyInstance) {
         .as('sold');
       const items = await tx
         .select({
-          id: catalogItems.id, kind: catalogItems.kind, code: catalogItems.code, name: catalogItems.name, price: catalogItems.price,
+          id: catalogItems.id, kind: catalogItems.kind, code: catalogItems.code, name: catalogItems.name, price: catalogItems.price, openPrice: catalogItems.openPrice, favorite: catalogItems.favorite,
           barcode: catalogItems.barcode, categoryId: catalogItems.categoryId, category: categories.name,
           // Stock in this branch; null when the product's stock is not tracked.
           stock: sql<string | null>`${itemStock.quantity}`,
@@ -184,17 +266,22 @@ export default async function posRoutes(app: FastifyInstance) {
         .leftJoin(itemStock, and(eq(itemStock.itemId, catalogItems.id), eq(itemStock.branchId, branchId)))
         .leftJoin(sold, eq(sold.itemId, catalogItems.id))
         .where(and(eq(catalogItems.tenantId, a.tenantId), isNull(catalogItems.deletedAt), eq(catalogItems.status, 'active')))
-        .orderBy(sql`coalesce(${sold.qty}, 0) desc`, asc(catalogItems.name));
+        // Favorites first, then the best sellers.
+        .orderBy(desc(catalogItems.favorite), sql`coalesce(${sold.qty}, 0) desc`, asc(catalogItems.name));
       const pay = await tx
         .select({ id: paymentTypes.id, name: paymentTypes.name, code: paymentTypes.code, method: paymentTypes.method, requiresReference: paymentTypes.requiresReference })
         .from(paymentTypes)
         .where(and(eq(paymentTypes.tenantId, a.tenantId), isNull(paymentTypes.deletedAt), eq(paymentTypes.status, 'active')))
         .orderBy(asc(paymentTypes.sortOrder), asc(paymentTypes.name));
       const staff = await staffOfBranch(tx, a, branchId);
+      // Settings → General → Tips settings: who a new tip goes to before the cashier changes it.
+      const [ts] = await tx.select({ tipDefault: schema.tenantSettings.tipDefault }).from(schema.tenantSettings).where(eq(schema.tenantSettings.tenantId, a.tenantId));
+      const tipStaffId = ts?.tipDefault === 'logged' && staff.some((s) => s.id === a.userId) ? a.userId : null;
       return {
         items: items.map((i) => ({ ...i, sold10: Number(i.sold10), stock: i.kind === 'product' && i.stock !== null ? Number(i.stock) : null })),
         paymentTypes: pay, staff, canDiscount: a.permissions.has(POS.discount),
         // Cashiers (users who work in shifts) do the services they bill, so the till skips the staff picker for them.
+        tipStaffId,
         defaultStaffId: needsShift(a) && staff.some((s) => s.id === a.userId) ? a.userId : null,
       };
     });
@@ -274,7 +361,8 @@ export default async function posRoutes(app: FastifyInstance) {
         if (item.kind !== 'product' && !i.staffUserId) throw badRequest(`Choose the staff member for "${item.name}".`);
         if (i.staffUserId && !staffById.has(i.staffUserId)) throw badRequest(`The staff member chosen for "${item.name}" does not work in this branch.`);
         if (item.kind !== 'product' && !Number.isInteger(i.quantity)) throw badRequest(`${item.name}: services and packages are sold in whole numbers.`);
-        const unit = Number(item.price);
+        // Open price: the cashier's price for this line; every other item sells at its saved price.
+        const unit = item.openPrice && i.unitPrice !== undefined && i.unitPrice !== null ? cents(i.unitPrice) : Number(item.price);
         return {
           tenantId: a.tenantId, itemId: item.id, kind: item.kind, code: item.code, name: item.name,
           unitPrice: unit.toFixed(2), quantity: String(i.quantity), lineTotal: cents(unit * i.quantity).toFixed(2),
@@ -409,14 +497,14 @@ async function getSale(a: TenantUserContext, id: string) {
   return withTenant(a.tenantId, async (tx) => {
     const branchIds = a.allBranches ? null : a.branches.map((b) => b.id);
     const [s] = await tx
-      .select({ sale: posSales, branchName: branches.name })
+      .select({ sale: posSales, branchName: branches.name, branchAddress: branches.address, branchPhone: branches.phone })
       .from(posSales)
       .innerJoin(branches, eq(branches.id, posSales.branchId))
       .where(and(eq(posSales.tenantId, a.tenantId), eq(posSales.id, id)));
     if (!s || (branchIds && !branchIds.includes(s.sale.branchId))) throw notFound('Sale');
     const items = await tx.select().from(posSaleItems).where(eq(posSaleItems.saleId, id)).orderBy(asc(posSaleItems.position));
     const payments = await tx.select().from(posSalePayments).where(eq(posSalePayments.saleId, id)).orderBy(asc(posSalePayments.position));
-    return { ...s.sale, invoiceNo: invoiceNo(s.sale.number), branchName: s.branchName, items, payments };
+    return { ...s.sale, invoiceNo: invoiceNo(s.sale.number), branchName: s.branchName, branchAddress: s.branchAddress, branchPhone: s.branchPhone, items, payments };
   });
 }
 

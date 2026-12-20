@@ -6,23 +6,27 @@
 import { POS } from '@biz/shared';
 import { useQuery } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { CheckCircle2, HandCoins, Minus, Phone, Plus, Printer, Search, ShoppingCart, UserPlus, UserRound, X } from 'lucide-react';
+import { CheckCircle2, HandCoins, Star, Minus, Phone, Plus, Printer, Search, ShoppingCart, UserPlus, UserRound, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, Button, EmptyState, ErrorState, Field, Forbidden, Input, Modal, Select, Spinner, toast } from '../../components/ui';
 import { useDebounced } from '../../lib/hooks';
 import { api, ApiError } from '../../lib/api';
+import { printReceipt } from '../../lib/receipt';
 import { DayOpenScreen, useShift } from './Shift';
+import { RecentBills, useShiftBills } from './RecentBills';
 import { useAuth, useTenantMe } from '../../lib/auth';
 
 type Kind = 'product' | 'service' | 'package';
-interface Item { id: string; kind: Kind; code: string; name: string; price: string; barcode: string | null; category: string | null; stock: number | null; sold10: number }
+interface Item { id: string; kind: Kind; code: string; name: string; price: string; openPrice: boolean; favorite: boolean; barcode: string | null; category: string | null; stock: number | null; sold10: number }
 interface PayType { id: string; name: string; code: string; method: string; requiresReference: boolean }
 interface Staff { id: string; fullName: string }
-interface Catalog { items: Item[]; paymentTypes: PayType[]; staff: Staff[]; canDiscount: boolean; defaultStaffId: string | null }
-interface Line { key: number; item: Item; qty: number; staff: Staff | null }
+interface Catalog { items: Item[]; paymentTypes: PayType[]; staff: Staff[]; canDiscount: boolean; defaultStaffId: string | null; tipStaffId: string | null }
+/** price: the unit price on the bill as typed (only Open price items can change it). */
+interface Line { key: number; item: Item; qty: number; staff: Staff | null; price: string }
+const unitOf = (l: Line) => { const n = Number(l.price); return l.price.trim() !== '' && Number.isFinite(n) && n >= 0 ? cents(n) : NaN; };
 interface Customer { id: string; name: string; mobile: string }
 interface Sale {
-  id: string; invoiceNo: string; branchName: string; cashierName: string; createdAt: string; subtotal: string; discountAmount: string; total: string;
+  id: string; invoiceNo: string; branchName: string; branchAddress?: string | null; branchPhone?: string | null; cashierName: string; createdAt: string; subtotal: string; discountAmount: string; total: string;
   customerName: string | null; customerMobile: string | null;
   paymentTypeName: string; paymentReference: string | null; amountReceived: string | null; changeDue: string | null; tipAmount: string; tipStaffName: string | null;
   payments: { id: string; paymentTypeName: string; amount: string; reference: string | null }[];
@@ -59,6 +63,8 @@ export function PosPage() {
   useEffect(() => { if (!shiftId) { setCart([]); setCustomer(null); setCartOpen(false); } }, [shiftId]);
   // Phones: the cart opens full screen from the bottom bar.
   const [cartOpen, setCartOpen] = useState(false);
+  const [tab, setTab] = useState<'billing' | 'recent'>('billing');
+  const bills = useShiftBills();
 
   const items = q.data?.items ?? [];
   const byType = useMemo(() => items.filter((i) => type === 'all' || i.kind === type), [items, type]);
@@ -72,8 +78,9 @@ export function PosPage() {
 
   const add = (item: Item, staff: Staff | null) =>
     setCart((c) => {
-      const same = c.find((l) => l.item.id === item.id && (l.staff?.id ?? null) === (staff?.id ?? null));
-      return same ? c.map((l) => (l === same ? { ...l, qty: l.qty + 1 } : l)) : [...c, { key: nextKey++, item, qty: 1, staff }];
+      // Open price items get a line each, so the cashier can price each one.
+      const same = !item.openPrice && c.find((l) => l.item.id === item.id && (l.staff?.id ?? null) === (staff?.id ?? null));
+      return same ? c.map((l) => (l === same ? { ...l, qty: l.qty + 1 } : l)) : [...c, { key: nextKey++, item, qty: 1, staff, price: Number(item.price).toFixed(2) }];
     });
   // Cashiers do the services they bill: those go to them straight away ("change" on the line picks someone else).
   const myStaff = q.data?.staff.find((st) => st.id === q.data?.defaultStaffId) ?? null;
@@ -81,7 +88,8 @@ export function PosPage() {
   // How many of each item are already in the cart, so the tiles show what is left.
   const inCart = new Map<string, number>();
   for (const l of cart) inCart.set(l.item.id, (inCart.get(l.item.id) ?? 0) + l.qty);
-  const subtotal = cents(cart.reduce((sum, l) => sum + Number(l.item.price) * l.qty, 0));
+  const badPrice = cart.some((l) => Number.isNaN(unitOf(l)));
+  const subtotal = cents(cart.reduce((sum, l) => sum + (unitOf(l) || 0) * l.qty, 0));
   const count = cart.reduce((n, l) => n + l.qty, 0);
 
   if (!can(POS.open)) return <Forbidden />;
@@ -91,7 +99,22 @@ export function PosPage() {
 
   // Only users who work in shifts (cashiers) must Day Open; everyone else sells straight away.
   const dayOpen = !shift.data?.required || !!shift.data?.shift;
+  const tabs = (
+    <div className="-mx-3 -mt-3 mb-3 flex gap-6 border-b border-slate-200 bg-white px-4 sm:-mx-4" role="tablist" aria-label="POS Billing">
+      {([['billing', 'Billing'], ['recent', 'Recent bills']] as const).map(([k, label]) => (
+        <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => { setTab(k); if (k === 'recent') bills.refetch(); }}
+          className={clsx('-mb-px flex items-center gap-1.5 border-b-2 py-2.5 text-sm font-semibold', tab === k ? 'border-brand-600 text-brand-700' : 'border-transparent text-slate-500 hover:text-slate-700')}>
+          {k === 'billing' && <ShoppingCart className="h-4 w-4" />}
+          {label}
+          {k === 'recent' && !!bills.data?.count && <span className="rounded-full bg-brand-100 px-1.5 text-[11px] text-brand-700">{bills.data.count}</span>}
+        </button>
+      ))}
+    </div>
+  );
+  if (tab === 'recent') return <>{!dayOpen && <DayOpenScreen />}{tabs}<RecentBills /></>;
   return (
+    <>
+    {tabs}
     <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
       {!dayOpen && <DayOpenScreen />}
       <section className={clsx('min-w-0 flex-1 space-y-3', cart.length > 0 && 'pb-24 lg:pb-0')}>
@@ -126,12 +149,16 @@ export function PosPage() {
           <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-[repeat(auto-fill,minmax(150px,1fr))]">
             {shown.map((i) => (
               <button key={i.id} type="button" onClick={() => tap(i)} aria-label={`Add ${i.name}`}
-                className="flex min-h-[120px] flex-col gap-1.5 rounded-xl border border-slate-200 bg-white p-3 text-left transition hover:border-brand-200 hover:shadow-md active:scale-[.98]">
-                <span className={clsx('self-start rounded-full px-2 py-0.5 text-[11px] font-semibold', KIND[i.kind].cls)}>{KIND[i.kind].label}</span>
+                className={clsx('flex min-h-[120px] flex-col gap-1.5 rounded-xl border p-3 text-left transition hover:shadow-md active:scale-[.98]',
+                  i.favorite ? 'border-amber-300 bg-amber-50 hover:border-amber-400' : 'border-slate-200 bg-white hover:border-brand-200')}>
+                <span className="flex items-center justify-between gap-1">
+                  <span className={clsx('rounded-full px-2 py-0.5 text-[11px] font-semibold', KIND[i.kind].cls)}>{KIND[i.kind].label}</span>
+                  {i.favorite && <Star className="h-4 w-4 fill-amber-400 text-amber-500" aria-label="Favorite" />}
+                </span>
                 <span className="text-sm font-semibold leading-snug text-slate-900">{i.name}</span>
                 <span className="text-xs text-slate-500">{i.code}{i.category ? ` · ${i.category}` : ''}</span>
                 <span className="mt-auto flex flex-wrap items-center justify-between gap-1.5">
-                  <span className="whitespace-nowrap text-[15px] font-bold text-brand-700">{fmt(i.price)}</span>
+                  <span className="whitespace-nowrap text-[15px] font-bold text-brand-700">{i.openPrice ? <>{Number(i.price) > 0 ? fmt(i.price) : ''}<span className="ml-1 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700">Open price</span></> : fmt(i.price)}</span>
                   <StockBadge left={i.stock === null ? null : i.stock - (inCart.get(i.id) ?? 0)} />
                 </span>
               </button>
@@ -157,7 +184,18 @@ export function PosPage() {
             <div key={l.key} className="flex gap-3 border-b border-slate-100 py-3">
               <div className="min-w-0 flex-1">
                 <p className="text-sm font-medium text-slate-900">{l.item.name}</p>
-                <p className="text-xs text-slate-500">{fmt(l.item.price)} each</p>
+                {l.item.openPrice ? (
+                  <label className="mt-1 flex items-center gap-1.5 text-xs text-slate-500">
+                    Price
+                    <Input value={l.price} type="number" min="0" step="0.01" inputMode="decimal" aria-label={`Price of ${l.item.name}`}
+                      onChange={(e) => { const price = e.target.value; setCart((c) => c.map((x) => (x.key === l.key ? { ...x, price } : x))); }}
+                      onFocus={(e) => e.target.select()}
+                      className={clsx('h-8 w-28 px-2 text-sm', Number.isNaN(unitOf(l)) && 'border-red-400')} />
+                    each
+                  </label>
+                ) : (
+                  <p className="text-xs text-slate-500">{fmt(l.item.price)} each</p>
+                )}
                 {l.staff && (
                   <button type="button" onClick={() => setAskStaff({ line: l })} className="mt-1 rounded-full bg-violet-50 px-2.5 py-0.5 text-xs font-medium text-violet-700 hover:bg-violet-100">
                     Staff: {l.staff.fullName} (change)
@@ -165,7 +203,7 @@ export function PosPage() {
                 )}
               </div>
               <div className="flex flex-col items-end gap-1.5">
-                <span className="text-sm font-semibold">{fmt(cents(Number(l.item.price) * l.qty))}</span>
+                <span className="text-sm font-semibold">{fmt(cents((unitOf(l) || 0) * l.qty))}</span>
                 <div className="flex items-center gap-1">
                   <IconBtn label="Less" onClick={() => setCart((c) => c.map((x) => (x === l ? { ...x, qty: x.qty - 1 } : x)).filter((x) => x.qty > 0))}><Minus className="h-3.5 w-3.5" /></IconBtn>
                   <span className="w-6 text-center text-sm">{l.qty}</span>
@@ -179,8 +217,8 @@ export function PosPage() {
         <div className="space-y-1.5 border-t border-slate-200 p-4 text-sm">
           <div className="flex justify-between text-slate-600"><span>Subtotal</span><span>{fmt(subtotal)}</span></div>
           <div className="flex justify-between text-lg font-bold text-slate-900"><span>Total</span><span>{fmt(subtotal)}</span></div>
-          <p className="text-xs text-slate-500">Discount is added at checkout.</p>
-          <Button className="mt-2 h-12 w-full text-base" disabled={!cart.length} onClick={() => { setCartOpen(false); setCheckout(true); }}>Checkout · {fmt(subtotal)}</Button>
+          {badPrice ? <p className="text-xs font-medium text-red-700">Enter a price for every open price item.</p> : <p className="text-xs text-slate-500">Discount is added at checkout.</p>}
+          <Button className="mt-2 h-12 w-full text-base" disabled={!cart.length || badPrice} onClick={() => { setCartOpen(false); setCheckout(true); }}>Checkout · {fmt(subtotal)}</Button>
         </div>
       </aside>
 
@@ -222,11 +260,13 @@ export function PosPage() {
             setCustomer(null);
             setDone(sale);
             q.refetch(); // stock has changed
+            bills.refetch();
           }}
         />
       )}
-      <SavedNotice sale={done} fmt={fmt} company={me.tenant.name} onClose={closeDone} />
+      <SavedNotice sale={done} fmt={fmt} company={me.tenant.name} currency={cur} onClose={closeDone} />
     </div>
+    </>
   );
 }
 
@@ -415,7 +455,7 @@ function CheckoutModal({ cart, customer, subtotal, catalog, fmt, onClose, onDone
   const [tipOn, setTipOn] = useState(false);
   const [tip, setTip] = useState('');
   const [tipNote, setTipNote] = useState(0);
-  const [tipStaff, setTipStaff] = useState('');
+  const [tipStaff, setTipStaff] = useState(catalog.tipStaffId ?? '');
   const firstCash = catalog.paymentTypes.find((p) => p.method === 'cash') ?? catalog.paymentTypes[0];
   const [lines, setLines] = useState<PayLine[]>(firstCash ? [{ key: nextKey++, typeId: firstCash.id, amount: '', reference: '' }] : []);
   const [error, setError] = useState('');
@@ -455,7 +495,7 @@ function CheckoutModal({ cart, customer, subtotal, catalog, fmt, onClose, onDone
     try {
       const sale = await api.post<Sale>('/api/pos/sales', {
         customerId: customer?.id ?? null,
-        items: cart.map((l) => ({ itemId: l.item.id, quantity: l.qty, staffUserId: l.staff?.id ?? null })),
+        items: cart.map((l) => ({ itemId: l.item.id, quantity: l.qty, staffUserId: l.staff?.id ?? null, ...(l.item.openPrice ? { unitPrice: unitOf(l) } : {}) })),
         discount: dv > 0 ? { type: mode, value: dv } : null,
         tip: tipAmount > 0 ? { amount: tipAmount, staffUserId: tipStaff || null } : null,
         payments,
@@ -503,7 +543,7 @@ function CheckoutModal({ cart, customer, subtotal, catalog, fmt, onClose, onDone
           <div className="space-y-2.5 rounded-xl border border-amber-200 bg-amber-50 p-3">
             <div className="flex items-center justify-between">
               <span className="inline-flex items-center gap-2 font-semibold text-amber-700"><HandCoins className="h-[18px] w-[18px]" /> Tip</span>
-              <button type="button" onClick={() => { setTipOn(false); setTip(''); setTipNote(0); setTipStaff(''); }} className="text-sm font-medium text-red-700 hover:underline">Remove tip</button>
+              <button type="button" onClick={() => { setTipOn(false); setTip(''); setTipNote(0); setTipStaff(catalog.tipStaffId ?? ''); }} className="text-sm font-medium text-red-700 hover:underline">Remove tip</button>
             </div>
             <div className="grid grid-cols-5 gap-2" role="group" aria-label="Quick tip amounts">
               {TIP_NOTES.map((n) => (
@@ -581,32 +621,11 @@ function CheckoutModal({ cart, customer, subtotal, catalog, fmt, onClose, onDone
   );
 }
 
-/** Opens the receipt in a small window and prints it. */
-function printReceipt(sale: Sale, fmt: (n: number | string) => string, company: string) {
-  const tip = Number(sale.tipAmount);
-    const w = window.open('', '_blank', 'width=380,height=600');
-    if (!w) return toast.error('Allow pop-ups to print the receipt.');
-    const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
-    const row = (a: string, b: string, bold = false) => `<tr><td>${bold ? `<b>${a}</b>` : a}</td><td></td><td class="r">${bold ? `<b>${b}</b>` : b}</td></tr>`;
-    const rows = sale.items.map((i) => `<tr><td>${esc(i.name)}${i.staffName ? `<br><small>Staff: ${esc(i.staffName)}</small>` : ''}</td><td>${Number(i.quantity)}</td><td class="r">${esc(fmt(i.lineTotal))}</td></tr>`).join('');
-    const pays = sale.payments.map((p) => row(`Paid by ${esc(p.paymentTypeName)}${p.reference ? ` (${esc(p.reference)})` : ''}`, esc(fmt(p.amount)))).join('');
-    w.document.write(`<!doctype html><title>${esc(sale.invoiceNo)}</title><style>body{font:13px system-ui;margin:16px}table{width:100%;border-collapse:collapse}td{padding:4px 0;vertical-align:top}h1{font-size:16px;margin:0}.r{text-align:right}.t td{border-top:1px solid #000}</style>
-      <h1>${esc(company)}</h1><div>${esc(sale.branchName)}</div><div>${esc(sale.invoiceNo)} · ${esc(new Date(sale.createdAt).toLocaleString())}</div><div>Cashier: ${esc(sale.cashierName)}</div>${sale.customerName ? `<div>Customer: ${esc(sale.customerName)}${sale.customerMobile ? ` · ${esc(sale.customerMobile)}` : ''}</div>` : ''}<hr>
-      <table>${rows}<tr class="t"><td>Subtotal</td><td></td><td class="r">${esc(fmt(sale.subtotal))}</td></tr>
-      ${Number(sale.discountAmount) ? row('Discount', `− ${esc(fmt(sale.discountAmount))}`) : ''}
-      ${tip ? row(`Tip${sale.tipStaffName ? ` (${esc(sale.tipStaffName)})` : ''}`, esc(fmt(tip))) : ''}
-      ${row('Total', esc(fmt(sale.total)), true)}${pays}
-      ${Number(sale.changeDue) ? row('Change', esc(fmt(sale.changeDue ?? 0))) : ''}</table><p style="text-align:center">Thank you!</p>`);
-    w.document.close();
-    w.focus();
-    w.print();
-}
-
 /**
  * After a sale the till is ready for the next customer at once; this notification at the
  * bottom confirms the invoice (and the change to give) and offers to print. It hides itself.
  */
-function SavedNotice({ sale, fmt, company, onClose }: { sale: Sale | null; fmt: (n: number | string) => string; company: string; onClose: () => void }) {
+function SavedNotice({ sale, fmt, company, currency, onClose }: { sale: Sale | null; fmt: (n: number | string) => string; company: string; currency: string; onClose: () => void }) {
   useEffect(() => {
     if (!sale) return;
     const t = setTimeout(onClose, 8000);
@@ -625,7 +644,7 @@ function SavedNotice({ sale, fmt, company, onClose }: { sale: Sale | null; fmt: 
           {change > 0 && <> · <span className="font-semibold text-green-300">Change {fmt(change)}</span></>}
         </p>
       </div>
-      <button type="button" onClick={() => printReceipt(sale, fmt, company)}
+      <button type="button" onClick={() => printReceipt(sale, company, currency)}
         className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-white/40 px-3 text-[13px] font-semibold hover:bg-white/10">
         <Printer className="h-4 w-4" /> Print
       </button>

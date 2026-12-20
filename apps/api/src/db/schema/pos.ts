@@ -142,3 +142,39 @@ export const posSalePayments = pgTable('pos_sale_payments', {
   foreignKey({ columns: [t.tenantId, t.saleId], foreignColumns: [posSales.tenantId, posSales.id], name: 'pos_sale_payments_sale_fk' }).onDelete('cascade'),
   foreignKey({ columns: [t.tenantId, t.paymentTypeId], foreignColumns: [paymentTypes.tenantId, paymentTypes.id], name: 'pos_sale_payments_type_fk' }),
 ]);
+
+/**
+ * Cash Book: the cash drawer of one branch, one business day at a time. The opening is typed
+ * in by hand; cash sales come from POS; entries add cash in or take it out (paid to someone).
+ */
+export const cashBookDays = pgTable('cash_book_days', {
+  id: id(),
+  tenantId: uuid('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
+  branchId: uuid('branch_id').notNull(),
+  businessDate: date('business_date').notNull(),
+  openingAmount: numeric('opening_amount', { precision: 14, scale: 2 }).notNull().default('0'),
+  updatedBy: uuid('updated_by'),
+  updatedByName: text('updated_by_name'),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  unique('cash_book_days_day_uq').on(t.tenantId, t.branchId, t.businessDate),
+  foreignKey({ columns: [t.tenantId, t.branchId], foreignColumns: [branches.tenantId, branches.id], name: 'cash_book_days_branch_fk' }),
+]);
+
+export const cashBookEntries = pgTable('cash_book_entries', {
+  id: id(),
+  tenantId: uuid('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
+  branchId: uuid('branch_id').notNull(),
+  businessDate: date('business_date').notNull(),
+  /** 'add' (cash in) | 'reduce' (cash out) */
+  type: text('type').notNull(),
+  paidTo: text('paid_to').notNull(),
+  reason: text('reason').notNull(),
+  amount: numeric('amount', { precision: 14, scale: 2 }).notNull(),
+  createdBy: uuid('created_by'),
+  createdByName: text('created_by_name'),
+  createdAt: createdAt(),
+}, (t) => [
+  index('cash_book_entries_day_idx').on(t.tenantId, t.branchId, t.businessDate),
+  foreignKey({ columns: [t.tenantId, t.branchId], foreignColumns: [branches.tenantId, branches.id], name: 'cash_book_entries_branch_fk' }),
+]);

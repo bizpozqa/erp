@@ -145,6 +145,7 @@ export const generalSettingsSchema = z.object({
   timeFormat: z.enum(['12h', '24h']),
   weekStart: z.enum(['sunday', 'monday', 'saturday']),
   defaultPageSize: z.coerce.number().int().min(10).max(100),
+  tipDefault: z.enum(['shared', 'logged']).default('shared'),
 });
 export const localizationSettingsSchema = z.object({
   language: z.string().min(2).max(10),
@@ -233,6 +234,26 @@ export const catalogItemSchema = z.object({
     return t;
   }, z.enum(COMMISSION_TYPES, { error: 'Use Percent or Value' }).nullable()).optional().transform((v) => v ?? null),
   commissionValue: optionalMoney,
+  /** Services: "Open price" — the cashier may change the unit price on the bill (POS Billing). */
+  openPrice: z.preprocess((v) => {
+    if (typeof v === 'string') {
+      const t = v.trim().toLowerCase();
+      if (['yes', 'y', 'true', '1', 'active', 'on'].includes(t)) return true;
+      if (['no', 'n', 'false', '0', '', 'inactive', 'off'].includes(t)) return false;
+    }
+    if (v === undefined || v === null) return false;
+    return v;
+  }, z.boolean({ error: 'Use Yes or No' })).optional().transform((v) => v ?? false),
+  /** Services: favorites come first (with their own card colour) on POS Billing and in the services list. */
+  favorite: z.preprocess((v) => {
+    if (typeof v === 'string') {
+      const t = v.trim().toLowerCase();
+      if (['yes', 'y', 'true', '1', 'active', 'on'].includes(t)) return true;
+      if (['no', 'n', 'false', '0', '', 'inactive', 'off'].includes(t)) return false;
+    }
+    if (v === undefined || v === null) return false;
+    return v;
+  }, z.boolean({ error: 'Use Yes or No' })).optional().transform((v) => v ?? false),
   status: z.enum(['active', 'inactive']).default('active'),
   components: z.array(packageComponentSchema).max(200).default([]),
   /**
@@ -337,6 +358,8 @@ export const posSaleSchema = z.object({
       quantity: z.coerce.number().positive('Must be more than 0').max(100_000),
       /** Staff member for the line (required for services and packages). */
       staffUserId: z.string().uuid().optional().nullable(),
+      /** Unit price typed by the cashier; used only for items with Open price on (otherwise the saved price wins). */
+      unitPrice: z.coerce.number({ error: 'Must be a number' }).min(0, 'Cannot be negative').max(100_000_000).optional().nullable(),
     }))
     .min(1, 'The cart is empty.')
     .max(500),

@@ -7,7 +7,7 @@ import {
   P, bulkIdsSchema, bulkImportSchema, catalogItemSchema, formatComponents, paginationQuery, parseComponents,
   type CatalogKind,
 } from '@biz/shared';
-import { and, asc, count, eq, ilike, inArray, isNull, ne, or, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, ilike, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { audit } from '../../core/audit';
@@ -48,6 +48,8 @@ function valuesFor(kind: CatalogKind, b: Body) {
     validityDays: kind === 'package' ? b.validityDays : null,
     commissionType: kind === 'service' ? b.commissionType : null,
     commissionValue: kind === 'service' && b.commissionValue !== null ? String(b.commissionValue) : null,
+    openPrice: kind === 'service' ? b.openPrice : false,
+    favorite: kind === 'service' ? b.favorite : false,
     status: b.status,
   };
 }
@@ -204,7 +206,8 @@ export default async function catalogRoutes(app: FastifyInstance, opts: { kind: 
         .from(catalogItems)
         .leftJoin(categories, eq(categories.id, catalogItems.categoryId))
         .where(where)
-        .orderBy(asc(catalogItems.code))
+        // Favorite services first.
+        .orderBy(desc(catalogItems.favorite), asc(catalogItems.code))
         .limit(q.pageSize)
         .offset((q.page - 1) * q.pageSize);
       const [{ total }] = await tx.select({ total: count() }).from(catalogItems).leftJoin(categories, eq(categories.id, catalogItems.categoryId)).where(where);

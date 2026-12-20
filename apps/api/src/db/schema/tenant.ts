@@ -43,6 +43,8 @@ export const tenantSettings = pgTable('tenant_settings', {
   timeFormat: text('time_format').notNull().default('24h'),
   weekStart: text('week_start').notNull().default('monday'),
   defaultPageSize: integer('default_page_size').notNull().default(20),
+  /** Who a POS tip goes to by default: 'shared' (all staff) or 'logged' (the signed-in staff member). */
+  tipDefault: text('tip_default').notNull().default('shared'),
   language: text('language').notNull().default('en'),
   numberFormat: text('number_format').notNull().default('1,234.56'),
   passwordMinLength: integer('password_min_length').notNull().default(8),
@@ -102,6 +104,8 @@ export const users = pgTable('users', {
   isOwner: boolean('is_owner').notNull().default(false),
   /** Company-wide branch access. When false, access comes from user_branch_access. */
   allBranches: boolean('all_branches').notNull().default(false),
+  /** Position in the staff list (Masters → Users) and the POS staff picker; dragged into order by an admin. */
+  sortOrder: integer('sort_order').notNull().default(0),
   mustChangePassword: boolean('must_change_password').notNull().default(false),
   failedLoginCount: integer('failed_login_count').notNull().default(0),
   lockedUntil: ts('locked_until'),
@@ -251,6 +255,10 @@ export const catalogItems = pgTable('catalog_items', {
   /** Services: staff commission per sale, 'percent' of the net line value or a fixed 'amount' per unit. */
   commissionType: text('commission_type'),
   commissionValue: numeric('commission_value', { precision: 14, scale: 2 }),
+  /** Services: the cashier may change the unit price on the bill. */
+  openPrice: boolean('open_price').notNull().default(false),
+  /** Services: favorites come first on POS Billing and in the services list. */
+  favorite: boolean('favorite').notNull().default(false),
   status: text('status').notNull().default('active'),
   createdAt: createdAt(),
   updatedAt: updatedAt(),

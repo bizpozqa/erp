@@ -21,7 +21,7 @@ async function load(tenantId: string) {
 export default async function settingsRoutes(app: FastifyInstance) {
   app.get('/general', { preHandler: [requirePermission(P.settingsGeneral.view)] }, async (req) => {
     const s = await load(userCtx(req).tenantId);
-    return { dateFormat: s.dateFormat, timeFormat: s.timeFormat, weekStart: s.weekStart, defaultPageSize: s.defaultPageSize };
+    return { dateFormat: s.dateFormat, timeFormat: s.timeFormat, weekStart: s.weekStart, defaultPageSize: s.defaultPageSize, tipDefault: s.tipDefault };
   });
   app.put('/general', { preHandler: [requirePermission(P.settingsGeneral.edit)] }, async (req) => {
     const a = userCtx(req);

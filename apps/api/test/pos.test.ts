@@ -56,6 +56,24 @@ describe('POS catalog', () => {
     expect(names).toContain('Dana Downtown'); // assigned to DT
     expect(names).not.toContain('Mia Cashier'); // Mall only
   });
+
+  it('lists staff in the order set on Masters → Users', async () => {
+    const before = (await owner.get('/api/pos/catalog')).json().staff.map((s: any) => s.id);
+    const reversed = [...before].reverse();
+    const r = await owner.put('/api/users/order', { ids: reversed });
+    expect(r.statusCode).toBe(200);
+    expect((await owner.get('/api/pos/catalog')).json().staff.map((s: any) => s.id)).toEqual(reversed);
+    // The users list follows the same order.
+    const list = (await owner.get('/api/users?pageSize=100')).json().items.map((u: any) => u.id).filter((id: string) => reversed.includes(id));
+    expect(list).toEqual(reversed);
+    // Duplicates and users from another company are refused.
+    expect((await owner.put('/api/users/order', { ids: [reversed[0], reversed[0]] })).statusCode).toBe(400);
+    expect((await owner.put('/api/users/order', { ids: [reversed[0], seed.globex.users.owner] })).statusCode).toBe(400);
+    // A cashier cannot rearrange staff.
+    const cashier = api(app, await login(app, 'ACME', 'acme.cashier'));
+    expect((await cashier.put('/api/users/order', { ids: reversed })).statusCode).toBe(403);
+    await owner.put('/api/users/order', { ids: before });
+  });
 });
 
 describe('POS sale', () => {
@@ -214,6 +232,25 @@ describe('Close day report', () => {
     // the owner's sales are not in the cashier's report
     expect(rep.cashier).toBe('Casey Cashier');
 
+    // Recent bills tab: this shift's bills, newest first, with View opening the receipt
+    const recent = (await cashier.get('/api/pos/shift/bills')).json();
+    expect(recent.count).toBe(3);
+    expect(recent.total).toBe(2845);
+    expect(recent.bills[0]).toMatchObject({ items: 3, payments: ['Card', 'Cash'] });
+    expect(recent.bills[0].invoiceNo > recent.bills[2].invoiceNo).toBe(true);
+    expect((await cashier.get(`/api/pos/sales/${recent.bills[0].id}`)).statusCode).toBe(200);
+
+    // My Sales Report: bills they rang up, and services they did (after discount)
+    const day = (await cashier.get('/api/pos/shift')).json().shift.businessDate;
+    const mine = (await cashier.get(`/api/pos/my-report?from=${day}&to=${day}`)).json();
+    expect(mine.days).toHaveLength(1);
+    expect(mine.days[0]).toMatchObject({ date: day, bills: 3, services: 1, amount: 250 });
+    expect(mine.totals).toMatchObject({ bills: 3, services: 1, amount: 250 });
+    expect((await cashier.get('/api/pos/my-report?from=2026-12-10&to=2026-12-01')).statusCode).toBe(400);
+    // The owner's own report does not include the cashier's bills
+    const ownerDay = (await owner.get(`/api/pos/my-report?from=${day}&to=${day}`)).json();
+    expect(ownerDay.totals.bills).not.toBe(3);
+
     const closed = await cashier.post('/api/pos/shift/close');
     expect(closed.statusCode).toBe(200);
     expect(closed.json().bills).toBe(3);
@@ -258,5 +295,64 @@ describe('Customers at the till', () => {
     expect(r.json()).toMatchObject({ customerId: custId, customerName: 'Sara Ahmed', customerMobile: '55551234' });
     const globex = api(app, await login(app, 'GLOBEX', 'globex.owner'));
     expect((await globex.get('/api/pos/customers?q=sara')).json().items ?? []).toEqual([]);
+  });
+});
+
+describe('Open price', () => {
+  it('lets the cashier price an open price service; other items keep their saved price', async () => {
+    const created = await owner.post('/api/services', { code: 'CUSTOM', name: 'Custom service', price: 0, openPrice: 'active' });
+    expect(created.statusCode).toBe(201);
+    expect(created.json().openPrice).toBe(true);
+    // Products never have open price.
+    const prod = await owner.post('/api/products', { code: 'OP01', name: 'Fixed product', price: 10, openPrice: true });
+    expect(prod.json().openPrice).toBe(false);
+
+    const cat = (await owner.get('/api/pos/catalog')).json();
+    expect(cat.items.find((i: { code: string }) => i.code === 'CUSTOM').openPrice).toBe(true);
+    expect(cat.items.find((i: { code: string }) => i.code === 'SV01').openPrice).toBe(false);
+
+    const staff = seed.acme.users.bmDowntown;
+    const r = await owner.post('/api/pos/sales', {
+      items: [
+        { itemId: created.json().id, quantity: 2, staffUserId: staff, unitPrice: 75.5 },
+        { itemId: ids.SV01, quantity: 1, staffUserId: staff, unitPrice: 1 }, // ignored: SV01 is not open price
+      ],
+      payments: [{ paymentTypeId: pay.CASH, amount: 401 }],
+    });
+    expect(r.statusCode).toBe(201);
+    const s = r.json();
+    expect(s.items[0]).toMatchObject({ unitPrice: '75.50', lineTotal: '151.00' });
+    expect(s.items[1]).toMatchObject({ unitPrice: '250.00', lineTotal: '250.00' });
+    expect(s.total).toBe('401.00');
+
+    // No price typed: the saved selling price is used. Negative prices are refused.
+    const id = created.json().id;
+    const r2 = await owner.post('/api/pos/sales', { items: [{ itemId: id, quantity: 1, staffUserId: staff, unitPrice: -5 }], payments: [{ paymentTypeId: pay.CASH, amount: 1 }] });
+    expect(r2.statusCode).toBe(400);
+
+    // Turning it off again.
+    const off = await owner.put(`/api/services/${id}`, { code: 'CUSTOM', name: 'Custom service', price: 0, openPrice: 'inactive' });
+    expect(off.json().openPrice).toBe(false);
+  });
+});
+
+describe('Favorite services', () => {
+  it('puts favorite services first on POS Billing and in the services list', async () => {
+    const created = await owner.post('/api/services', { code: 'ZZFAV', name: 'Zz favorite service', price: 30, favorite: 'yes' });
+    expect(created.statusCode).toBe(201);
+    expect(created.json().favorite).toBe(true);
+    // Products are never favorites.
+    const prod = await owner.post('/api/products', { code: 'FAVP', name: 'Product', price: 10, favorite: true });
+    expect(prod.json().favorite).toBe(false);
+
+    const cat = (await owner.get('/api/pos/catalog')).json();
+    expect(cat.items[0]).toMatchObject({ code: 'ZZFAV', favorite: true });
+    const list = (await owner.get('/api/services')).json();
+    expect(list.items[0]).toMatchObject({ code: 'ZZFAV', favorite: true });
+
+    const id = created.json().id;
+    const off = await owner.put(`/api/services/${id}`, { code: 'ZZFAV', name: 'Zz favorite service', price: 30, favorite: false });
+    expect(off.json().favorite).toBe(false);
+    expect((await owner.get('/api/pos/catalog')).json().items[0].code).not.toBe('ZZFAV');
   });
 });

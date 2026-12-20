@@ -23,7 +23,9 @@ import { ModulePlaceholderPage } from './features/modules/ModulePlaceholderPage'
 import { ContactPage, FeaturesPage, HomePage, PricingPage } from './features/site/MarketingPages';
 import { SignupPage, VerifyEmailPage } from './features/site/SignupPages';
 import { PosPage } from './features/pos/PosPage';
+import { MySalesPage } from './features/pos/MySalesPage';
 import { ReportsPage } from './features/reports/ReportsPage';
+import { CashBookPage } from './features/cashbook/CashBookPage';
 import { AppsAdminPage } from './features/platform/AppsAdminPage';
 import { PlatformAuditPage } from './features/platform/PlatformAuditPage';
 import { PlatformDashboardPage } from './features/platform/PlatformDashboardPage';
@@ -143,6 +145,7 @@ export function App() {
         <Route path="modules" element={<ModuleOverviewPage />} />
         <Route path="modules/configuration" element={<Guard perm={P.modules.configure}><ModuleConfigPage /></Guard>} />
         <Route path="apps/pos" element={<PosPage />} />
+        <Route path="my-sales" element={<Guard perm={POS.open}><MySalesPage /></Guard>} />
         <Route path="apps/:key" element={<ModulePlaceholderPage />} />
         <Route path="reports" element={<Navigate to="/reports/sales" replace />} />
         <Route path="reports/sales" element={<Guard perm={POS.reports}><ReportsPage tab="sales" /></Guard>} />
@@ -150,6 +153,8 @@ export function App() {
         <Route path="reports/analysis" element={<Guard perm={POS.reports}><ReportsPage tab="analysis" /></Guard>} />
         <Route path="reports/commission" element={<Guard perm={POS.reports}><ReportsPage tab="commission" /></Guard>} />
         <Route path="reports/shifts" element={<Guard perm={POS.reports}><ReportsPage tab="shifts" /></Guard>} />
+        <Route path="reports/daily" element={<Guard perm={POS.reports}><ReportsPage tab="daily" /></Guard>} />
+        <Route path="cashbook" element={<Guard perm={POS.cashbook}><CashBookPage /></Guard>} />
         <Route path="settings/general" element={<Guard perm={P.settingsGeneral.view}><GeneralSettingsPage /></Guard>} />
         <Route path="settings/localization" element={<Guard perm={P.settingsLocalization.view}><LocalizationSettingsPage /></Guard>} />
         <Route path="settings/security" element={<Guard perm={P.settingsSecurity.view}><SecuritySettingsPage /></Guard>} />
