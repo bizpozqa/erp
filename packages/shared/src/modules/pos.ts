@@ -43,11 +43,11 @@ export const posModule: ModuleManifest = {
       icon: 'BarChart3',
       children: [
         { key: 'report-sales', label: 'Sales Report', path: '/reports/sales', permission: POS.reports },
-        { key: 'report-staff', label: 'Staff wise Sales Report', path: '/reports/staff', permission: POS.reports },
+        { key: 'report-daily', label: 'Daily Report', path: '/reports/daily', permission: POS.reports },
         { key: 'report-analysis', label: 'Sales Analysis', path: '/reports/analysis', permission: POS.reports },
+        { key: 'report-staff', label: 'Staff wise Sales Report', path: '/reports/staff', permission: POS.reports },
         { key: 'report-commission', label: 'Staff Commission Report', path: '/reports/commission', permission: POS.reports },
         { key: 'report-shifts', label: 'Shift Report', path: '/reports/shifts', permission: POS.reports },
-        { key: 'report-daily', label: 'Daily Report', path: '/reports/daily', permission: POS.reports },
       ],
     },
   ],
