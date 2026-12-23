@@ -11,6 +11,7 @@ import { DayCloseButton } from '../features/pos/Shift';
 import { Breadcrumbs } from './Breadcrumbs';
 import { NotificationsBell } from './Notifications';
 import { LanguageSwitcher } from './LanguageSwitcher';
+import { RefreshButton } from './RefreshButton';
 import { Sidebar } from './Sidebar';
 import { useDomTranslation, useLang, useT } from '../lib/i18n';
 
@@ -50,6 +51,7 @@ export function AppShell() {
           <BranchSelector />
           {focus && <DayCloseButton />}
           <div className="ms-auto flex items-center gap-1 sm:gap-2">
+            <RefreshButton />
             <NotificationsBell />
             <Dropdown
               trigger={

@@ -282,6 +282,8 @@ export const DICT: Record<string, [ar: string, tr: string]> = {
   "no bills yet": ["لا توجد فواتير بعد", "henüz fiş yok"],
   "Commission": ["العمولة", "Prim"],
   "earned by staff": ["حصل عليها الموظفون", "personelin kazandığı"],
+  "Refresh": ["تحديث", "Yenile"],
+  "Could not refresh. Check your connection and try again.": ["تعذر التحديث. تحقق من الاتصال وحاول مرة أخرى.", "Yenilenemedi. Bağlantınızı kontrol edip tekrar deneyin."],
   "Refreshes every 30 seconds": ["يتحدث كل 30 ثانية", "30 saniyede bir yenilenir"],
   "No": ["لا", "Hayır"],
   "Pick another day or branch.": ["اختر يومًا أو فرعًا آخر.", "Başka bir gün veya şube seçin."],
