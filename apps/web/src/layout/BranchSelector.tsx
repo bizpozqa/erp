@@ -39,12 +39,12 @@ export function BranchSelector() {
   };
 
   return (
-    <div className="relative" ref={ref}>
+    <div className="relative min-w-0" ref={ref}>
       <button
         type="button"
         disabled={single}
         onClick={() => setOpen((o) => !o)}
-        className="flex max-w-[11rem] items-center gap-2 rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm text-slate-700 hover:bg-slate-50 disabled:cursor-default disabled:hover:bg-white sm:max-w-[16rem]"
+        className="flex w-full max-w-[11rem] items-center gap-2 rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm text-slate-700 hover:bg-slate-50 disabled:cursor-default disabled:hover:bg-white sm:max-w-[16rem]"
         aria-label="Active branch"
         aria-haspopup="listbox"
       >
