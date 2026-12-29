@@ -367,23 +367,43 @@ export const posSaleSchema = z.object({
     .object({ type: z.enum(['percent', 'amount']), value: z.coerce.number().min(0).max(100_000_000) })
     .optional()
     .nullable(),
+  /** Loyalty Stamps: the reward to use on this bill, named by the stamps it needs. Replaces the discount. */
+  loyaltyReward: z.coerce.number().int().min(1).max(100).optional().nullable(),
   /** Optional tip on top of the bill; staffUserId null = shared by all staff. */
   tip: z
     .object({ amount: z.coerce.number().min(0).max(100_000_000), staffUserId: z.string().uuid().optional().nullable() })
     .optional()
     .nullable(),
-  /** One or more payments, e.g. 60 cash + 40 card. Only cash may go over the bill (change). */
+  /** Payments, e.g. 60 cash + 40 card. Only cash may go over the bill (change). Empty only when nothing is due. */
   payments: z
     .array(z.object({
       paymentTypeId: z.string().uuid('Choose a payment type'),
       amount: z.coerce.number().positive('Must be more than 0').max(100_000_000),
       reference: optionalText(100),
     }))
-    .min(1, 'Add at least one payment.')
     .max(10),
   notes: optionalText(500),
 });
 export type PosSaleInput = z.input<typeof posSaleSchema>;
+
+// ---- Loyalty Stamps --------------------------------------------------------------------------
+
+export const loyaltySettingsSchema = z.object({
+  rewards: z
+    .array(z.object({
+      stamps: z.coerce.number({ error: 'Must be a number' }).int('Whole number').min(1, 'At least 1').max(100, 'Max 100'),
+      percent: z.coerce.number({ error: 'Must be a number' }).min(1, 'At least 1%').max(100, 'Max 100%'),
+    }))
+    .min(1, 'Add at least one reward.')
+    .max(6, 'Up to 6 rewards.')
+    .refine((r) => new Set(r.map((x) => x.stamps)).size === r.length, 'Each reward needs a different number of stamps.')
+    .transform((r) => [...r].sort((a, b) => a.stamps - b.stamps)),
+});
+export const loyaltyAdjustSchema = z.object({
+  /** Stamps to add (positive) or take away (negative). */
+  change: z.coerce.number({ error: 'Must be a number' }).int('Whole number').min(-100).max(100).refine((v) => v !== 0, 'Enter how many stamps'),
+  reason: z.string().trim().min(2, 'Enter the reason').max(300),
+});
 
 // ---------------------------------------------------------------- public website (sign up, contact)
 export const signupSchema = z.object({

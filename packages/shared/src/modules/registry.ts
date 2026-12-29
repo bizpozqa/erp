@@ -1,6 +1,7 @@
 import type { PermissionDef } from '../permissions';
 import { coreModule } from './core';
 import { placeholderModules } from './placeholders';
+import { loyaltyModule } from './loyalty';
 import { posModule } from './pos';
 import type { ModuleManifest, NavItem } from './types';
 
@@ -9,7 +10,7 @@ import type { ModuleManifest, NavItem } from './types';
  * To add a module, add its manifest here. The API syncs this list into the `modules`
  * and `permissions` tables at startup.
  */
-export const MODULES: ModuleManifest[] = [coreModule, posModule, ...placeholderModules];
+export const MODULES: ModuleManifest[] = [coreModule, posModule, loyaltyModule, ...placeholderModules];
 
 export const CORE_MODULE_KEY = 'core';
 

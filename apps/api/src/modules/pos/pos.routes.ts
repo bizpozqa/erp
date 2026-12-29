@@ -12,9 +12,10 @@ import type { TenantUserContext } from '../../core/context';
 import { schema, withTenant, type Tx } from '../../core/db';
 import { badRequest, conflict, forbidden, notFound } from '../../core/errors';
 import { idParam, parse } from '../../core/validate';
+import { describeCard, lockCard, loyaltyOn, loyaltyRewards, pickReward, recordSale } from '../loyalty/loyalty.service';
 import { requireAnyPermission, requirePermission, userCtx } from '../../plugins/guards';
 
-const { catalogItems, categories, paymentTypes, users, posSales, posSaleItems, posSalePayments, branches, itemStock, packageItems, posShifts, tenants, customers } = schema;
+const { catalogItems, categories, paymentTypes, users, posSales, posSaleItems, posSalePayments, branches, itemStock, packageItems, posShifts, tenants, customers, loyaltyCards, loyaltyEntries } = schema;
 
 const cents = (n: number) => Math.round(n * 100) / 100;
 export const invoiceNo = (n: number) => `INV-${String(n).padStart(6, '0')}`;
@@ -308,6 +309,17 @@ export default async function posRoutes(app: FastifyInstance) {
     });
   });
 
+  /** The picked customer's stamp card for the till; null when Loyalty Stamps is off at this branch. */
+  app.get('/customers/:id/loyalty', { preHandler: [requirePermission(POS.open)] }, async (req) => {
+    const a = userCtx(req);
+    const id = idParam((req.params as any).id, 'Customer');
+    return withTenant(a.tenantId, async (tx) => {
+      if (!(await loyaltyOn(tx, a, await activeBranch(tx, a)))) return { card: null };
+      const [card] = await tx.select().from(loyaltyCards).where(and(eq(loyaltyCards.tenantId, a.tenantId), eq(loyaltyCards.customerId, id)));
+      return { card: describeCard(card, await loyaltyRewards(tx, a.tenantId)) };
+    });
+  });
+
   app.post('/customers', { preHandler: [requirePermission(POS.open)] }, async (req, reply) => {
     const a = userCtx(req);
     const body = parse(posCustomerSchema, req.body);
@@ -371,10 +383,19 @@ export default async function posRoutes(app: FastifyInstance) {
       });
       const subtotal = cents(lines.reduce((s, l) => s + Number(l.lineTotal), 0));
 
+      // Loyalty Stamps: a reward is the bill's discount, so it needs no discount permission but cannot be added to one.
+      const loyalty = customer && (await loyaltyOn(tx, a, branchId))
+        ? { rewards: await loyaltyRewards(tx, a.tenantId), card: await lockCard(tx, a.tenantId, customer.id) }
+        : null;
+      if (body.loyaltyReward && !loyalty) throw badRequest(customer ? 'Loyalty Stamps is not switched on for this branch.' : 'Pick the customer to use a loyalty reward.');
+      const reward = body.loyaltyReward && loyalty ? pickReward(loyalty.card, loyalty.rewards, body.loyaltyReward) : null;
+
       let discountAmount = 0;
-      const d = body.discount && body.discount.value > 0 ? body.discount : null;
+      const manual = body.discount && body.discount.value > 0 ? body.discount : null;
+      if (reward && manual) throw badRequest('A loyalty reward cannot be used together with another discount.');
+      const d = reward ? { type: 'percent' as const, value: reward.percent } : manual;
       if (d) {
-        if (!a.permissions.has(POS.discount)) throw forbidden('You are not allowed to give discounts.');
+        if (!reward && !a.permissions.has(POS.discount)) throw forbidden('You are not allowed to give discounts.');
         if (d.type === 'percent' && d.value > 100) throw badRequest('A percentage discount cannot be more than 100%.', { fields: { discount: 'Max 100%' } });
         if (d.type === 'amount' && d.value > subtotal) throw badRequest('The discount cannot be more than the subtotal.', { fields: { discount: 'Too large' } });
         discountAmount = cents(d.type === 'percent' ? (subtotal * d.value) / 100 : d.value);
@@ -419,12 +440,13 @@ export default async function posRoutes(app: FastifyInstance) {
         if (pt.requiresReference && !p.reference) throw badRequest(`Enter the ${pt.name} reference number.`, { fields: { reference: 'Required' } });
         return { tenantId: a.tenantId, paymentTypeId: pt.id, paymentTypeName: pt.name, method: pt.method, amount: cents(p.amount), reference: p.reference ?? null, position };
       });
+      if (!pays.length && due > 0) throw badRequest('Add at least one payment.', { fields: { payments: 'Add at least one payment.' } });
       const paid = cents(pays.reduce((sum, p) => sum + p.amount, 0));
       const nonCash = cents(pays.filter((p) => p.method !== 'cash').reduce((sum, p) => sum + p.amount, 0));
       if (paid < due) throw badRequest(`${(due - paid).toFixed(2)} is still to pay.`, { fields: { payments: 'Too little' } });
       if (nonCash > due) throw badRequest('Card and other non-cash payments cannot be more than the bill. Only cash can give change.', { fields: { payments: 'Too much' } });
       const change = cents(paid - due);
-      const first = pays[0];
+      const first = pays[0] as (typeof pays)[number] | undefined; // none when nothing is due
 
       // One running invoice number per company; the lock keeps two tills from taking the same one.
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'pos_sales:' + a.tenantId}))`);
@@ -437,15 +459,17 @@ export default async function posRoutes(app: FastifyInstance) {
           subtotal: subtotal.toFixed(2), discountType: d?.type ?? null, discountValue: d ? d.value.toFixed(2) : null, discountAmount: discountAmount.toFixed(2),
           total: due.toFixed(2), tipAmount: tipAmount.toFixed(2), tipStaffUserId: tipStaff?.id ?? null, tipStaffName: tipStaff?.fullName ?? null,
           // The first payment and a joined name ("Cash + Card") keep simple lists readable.
-          paymentTypeId: first.paymentTypeId, paymentTypeName: [...new Set(pays.map((p) => p.paymentTypeName))].join(' + '),
-          paymentReference: pays.length === 1 ? first.reference : null,
+          paymentTypeId: first?.paymentTypeId ?? null, paymentTypeName: [...new Set(pays.map((p) => p.paymentTypeName))].join(' + ') || 'No payment',
+          paymentReference: pays.length === 1 ? first!.reference : null,
           amountReceived: paid.toFixed(2), changeDue: change.toFixed(2),
           customerId: customer?.id ?? null, customerName: customer?.name ?? null, customerMobile: customer?.mobile ?? null,
           notes: body.notes ?? null, shiftId: shift?.id ?? null, businessDate,
         })
         .returning();
       await tx.insert(posSaleItems).values(priced.map((l) => ({ ...l, saleId: s.id })));
-      await tx.insert(posSalePayments).values(pays.map((p) => ({ ...p, amount: p.amount.toFixed(2), saleId: s.id })));
+      if (pays.length) await tx.insert(posSalePayments).values(pays.map((p) => ({ ...p, amount: p.amount.toFixed(2), saleId: s.id })));
+
+      if (loyalty) await recordSale(tx, a, loyalty.card, loyalty.rewards, reward, s.id);
 
       // Take sold products out of this branch's stock; a package takes out the products it contains.
       // Only tracked products (with a stock row) change, and stock may go below zero.
@@ -504,7 +528,8 @@ async function getSale(a: TenantUserContext, id: string) {
     if (!s || (branchIds && !branchIds.includes(s.sale.branchId))) throw notFound('Sale');
     const items = await tx.select().from(posSaleItems).where(eq(posSaleItems.saleId, id)).orderBy(asc(posSaleItems.position));
     const payments = await tx.select().from(posSalePayments).where(eq(posSalePayments.saleId, id)).orderBy(asc(posSalePayments.position));
-    return { ...s.sale, invoiceNo: invoiceNo(s.sale.number), branchName: s.branchName, branchAddress: s.branchAddress, branchPhone: s.branchPhone, items, payments };
+    const [stamp] = await tx.select({ type: loyaltyEntries.type, stampsAfter: loyaltyEntries.stampsAfter }).from(loyaltyEntries).where(and(eq(loyaltyEntries.tenantId, a.tenantId), eq(loyaltyEntries.saleId, id)));
+    return { ...s.sale, loyalty: stamp ?? null, invoiceNo: invoiceNo(s.sale.number), branchName: s.branchName, branchAddress: s.branchAddress, branchPhone: s.branchPhone, items, payments };
   });
 }
 

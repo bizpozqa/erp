@@ -45,6 +45,8 @@ export interface ModuleManifest {
   branchScoped: boolean;
   /** True while the module is only a structural placeholder with no business logic. */
   placeholder?: boolean;
+  /** Starts switched off for companies even when their plan includes it; the store admin switches it on. */
+  optIn?: boolean;
   permissions: PermissionDef[];
   /** Entries shown under the "Applications" sidebar group. */
   navigation: NavItem[];

@@ -3,7 +3,7 @@
  * settings, subscription, plan modules, role templates, a main branch and the owner account.
  * Used by "Create New Company" and by the demo seed.
  */
-import { ALL_PERMISSION_KEYS, DEFAULT_PAYMENT_TYPES } from '@biz/shared';
+import { ALL_PERMISSION_KEYS, DEFAULT_PAYMENT_TYPES, getModule } from '@biz/shared';
 import { eq } from 'drizzle-orm';
 import { hashPassword } from '../../core/crypto';
 import { schema, type Tx } from '../../core/db';
@@ -55,7 +55,7 @@ export async function provisionTenant(tx: Tx, input: ProvisionInput) {
 
   const planMods = await tx.select().from(schema.planModules).where(eq(schema.planModules.planId, plan.id));
   if (planMods.length) {
-    await tx.insert(schema.tenantModules).values(planMods.map((m) => ({ tenantId: tenant.id, moduleKey: m.moduleKey, enabled: true })));
+    await tx.insert(schema.tenantModules).values(planMods.map((m) => ({ tenantId: tenant.id, moduleKey: m.moduleKey, enabled: !getModule(m.moduleKey)?.optIn })));
   }
 
   const roleIds: Record<string, string> = {};

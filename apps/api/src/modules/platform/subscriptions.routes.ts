@@ -2,7 +2,7 @@
  * Tenant subscriptions. Changing a subscription closes the current row and opens a new one,
  * so the history is kept. Ready for a future payment gateway to call the same service.
  */
-import { PLATFORM_PERMISSIONS as PP, paginationQuery, subscriptionUpdateSchema } from '@biz/shared';
+import { PLATFORM_PERMISSIONS as PP, paginationQuery, subscriptionUpdateSchema, getModule } from '@biz/shared';
 import { and, asc, desc, eq, ilike, isNull, or } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { audit } from '../../core/audit';
@@ -66,7 +66,7 @@ export default async function platformSubscriptions(app: FastifyInstance) {
         .returning();
       // Make sure every module of the new plan has a tenant switch (enabled by default).
       const mods = await tx.select().from(planModules).where(eq(planModules.planId, plan.id));
-      if (mods.length) await tx.insert(tenantModules).values(mods.map((m) => ({ tenantId, moduleKey: m.moduleKey, enabled: true }))).onConflictDoNothing();
+      if (mods.length) await tx.insert(tenantModules).values(mods.map((m) => ({ tenantId, moduleKey: m.moduleKey, enabled: !getModule(m.moduleKey)?.optIn }))).onConflictDoNothing();
       await audit(tx, req, {
         action: 'subscription.update', entityType: 'subscription', entityId: after.id, tenantId,
         summary: `Set ${t.name} subscription to ${plan.name} (${body.status})`,
