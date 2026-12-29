@@ -10,6 +10,7 @@ export const BRAND = 'PrintMyBill';
 const LINKS = [
   { to: '/', label: 'Home', end: true },
   { to: '/features', label: 'Features' },
+  { to: '/apps', label: 'Apps' },
   { to: '/pricing', label: 'Pricing' },
   { to: '/contact', label: 'Contact us' },
 ];
@@ -95,6 +96,7 @@ export function SiteLayout({ children }: { children: ReactNode }) {
             <h3 className="text-sm font-semibold text-slate-900">Product</h3>
             <ul className="mt-3 space-y-2 text-sm text-slate-600">
               <li><Link to="/features" className="hover:text-slate-900">Features</Link></li>
+              <li><Link to="/apps" className="hover:text-slate-900">Apps</Link></li>
               <li><Link to="/pricing" className="hover:text-slate-900">Pricing</Link></li>
               <li><Link to="/signup" className="hover:text-slate-900">Start free trial</Link></li>
             </ul>
