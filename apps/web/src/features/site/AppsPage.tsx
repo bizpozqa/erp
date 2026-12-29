@@ -48,7 +48,7 @@ const DETAILS: Record<string, Details> = {
     intro: 'A digital stamp card for every customer, filled in by itself when you bill them.',
     screens: [
       ['loyalty-customers', 'Every customer with their stamp card'],
-      ['loyalty-checkout', 'The reward is offered to the cashier at checkout'],
+      ['loyalty-history', 'One customer’s card with every stamp they earned'],
       ['loyalty-settings', 'Set your own stamps and discounts'],
     ],
     features: [
