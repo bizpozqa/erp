@@ -89,6 +89,9 @@ export async function seed() {
     const plan = Object.fromEntries(plans.map((p) => [p.code, p.id]));
     await tx.insert(schema.planModules).values([
       { planId: plan.STARTER, moduleKey: 'pos' },
+      { planId: plan.STARTER, moduleKey: 'loyalty' },
+      { planId: plan.BUSINESS, moduleKey: 'loyalty' },
+      { planId: plan.ENTERPRISE, moduleKey: 'loyalty' },
       { planId: plan.BUSINESS, moduleKey: 'pos' },
       { planId: plan.BUSINESS, moduleKey: 'inventory' },
       { planId: plan.ENTERPRISE, moduleKey: 'pos' },

@@ -6,4 +6,5 @@ export * from './modules/types';
 export * from './modules/core';
 export * from './modules/placeholders';
 export * from './modules/pos';
+export * from './modules/loyalty';
 export * from './modules/registry';

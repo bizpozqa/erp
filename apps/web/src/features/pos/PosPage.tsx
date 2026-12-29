@@ -6,7 +6,7 @@
 import { POS } from '@biz/shared';
 import { useQuery } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { CheckCircle2, HandCoins, Star, Minus, Phone, Plus, Printer, Search, ShoppingCart, UserPlus, UserRound, X } from 'lucide-react';
+import { CheckCircle2, HandCoins, Star, Minus, Phone, Plus, Printer, Search, ShoppingCart, Stamp, UserPlus, UserRound, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, Button, EmptyState, ErrorState, Field, Forbidden, Input, Modal, Select, Spinner, toast } from '../../components/ui';
 import { useDebounced } from '../../lib/hooks';
@@ -15,6 +15,7 @@ import { printReceipt } from '../../lib/receipt';
 import { DayOpenScreen, useShift } from './Shift';
 import { RecentBills, useShiftBills } from './RecentBills';
 import { useAuth, useTenantMe } from '../../lib/auth';
+import { ReadyBadges, StampDots, type StampCardData } from '../loyalty/StampCard';
 
 type Kind = 'product' | 'service' | 'package';
 interface Item { id: string; kind: Kind; code: string; name: string; price: string; openPrice: boolean; favorite: boolean; barcode: string | null; category: string | null; stock: number | null; sold10: number }
@@ -30,6 +31,7 @@ interface Sale {
   customerName: string | null; customerMobile: string | null;
   paymentTypeName: string; paymentReference: string | null; amountReceived: string | null; changeDue: string | null; tipAmount: string; tipStaffName: string | null;
   payments: { id: string; paymentTypeName: string; amount: string; reference: string | null }[];
+  loyalty: { type: string; stampsAfter: number } | null;
   items: { id: string; name: string; code: string; quantity: string; unitPrice: string; lineTotal: string; staffName: string | null }[];
 }
 
@@ -65,6 +67,14 @@ export function PosPage() {
   const [cartOpen, setCartOpen] = useState(false);
   const [tab, setTab] = useState<'billing' | 'recent'>('billing');
   const bills = useShiftBills();
+  // The picked customer's loyalty stamps; card is null when Loyalty Stamps is off at this branch.
+  const stamps = useQuery({
+    queryKey: ['pos', 'loyalty', me.activeBranchId, customer?.id],
+    queryFn: () => api.get<{ card: StampCardData | null }>(`/api/pos/customers/${customer!.id}/loyalty`),
+    enabled: !!customer && !!me.activeBranchId,
+    staleTime: 0,
+  });
+  const card = customer ? stamps.data?.card ?? null : null;
 
   const items = q.data?.items ?? [];
   const byType = useMemo(() => items.filter((i) => type === 'all' || i.kind === type), [items, type]);
@@ -177,7 +187,7 @@ export function PosPage() {
             <Button variant="secondary" size="sm" className="lg:hidden" onClick={() => setCartOpen(false)}>Add more</Button>
           </span>
         </div>
-        <CustomerBar customer={customer} onPick={() => setPickCustomer(true)} onClear={() => setCustomer(null)} />
+        <CustomerBar customer={customer} card={card} onPick={() => setPickCustomer(true)} onClear={() => setCustomer(null)} />
         <div className="flex-1 overflow-y-auto px-4">
           {!cart.length && <p className="py-12 text-center text-sm text-slate-500">Tap an item to add it to the bill.</p>}
           {cart.map((l) => (
@@ -250,6 +260,7 @@ export function PosPage() {
         <CheckoutModal
           cart={cart}
           customer={customer}
+          card={card}
           subtotal={subtotal}
           catalog={q.data!}
           fmt={fmt}
@@ -311,17 +322,20 @@ function StaffModal({ target, staff, onClose, onPick }: { target: { item: Item }
 }
 
 /** The bill's customer at the top of the cart: walk-in until one is picked or added. */
-function CustomerBar({ customer, onPick, onClear }: { customer: Customer | null; onPick: () => void; onClear: () => void }) {
+function CustomerBar({ customer, card, onPick, onClear }: { customer: Customer | null; card: StampCardData | null; onPick: () => void; onClear: () => void }) {
   return (
     <div className="border-b border-slate-200 px-4 py-2.5">
       {customer ? (
-        <div className="flex items-center gap-2.5 rounded-lg bg-brand-50 px-3 py-2">
+        <div className="rounded-lg bg-brand-50 px-3 py-2">
+        <div className="flex items-center gap-2.5">
           <UserRound className="h-4 w-4 shrink-0 text-brand-700" />
           <button type="button" onClick={onPick} className="min-w-0 flex-1 text-left" aria-label="Change customer">
             <p className="truncate text-sm font-semibold text-slate-900">{customer.name}</p>
             <p className="text-xs text-slate-600">{customer.mobile}</p>
           </button>
           <IconBtn label="Remove customer" onClick={onClear}><X className="h-3.5 w-3.5" /></IconBtn>
+        </div>
+        {card && <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-brand-100 pt-2"><StampDots card={card} small /><ReadyBadges card={card} /></div>}
         </div>
       ) : (
         <button type="button" onClick={onPick}
@@ -447,10 +461,10 @@ function effectiveAmounts(lines: PayLine[], due: number) {
   });
 }
 
-function CheckoutModal({ cart, customer, subtotal, catalog, fmt, onClose, onDone }: {
-  cart: Line[]; customer: Customer | null; subtotal: number; catalog: Catalog; fmt: (n: number | string) => string; onClose: () => void; onDone: (s: Sale) => void;
+function CheckoutModal({ cart, customer, card, subtotal, catalog, fmt, onClose, onDone }: {
+  cart: Line[]; customer: Customer | null; card: StampCardData | null; subtotal: number; catalog: Catalog; fmt: (n: number | string) => string; onClose: () => void; onDone: (s: Sale) => void;
 }) {
-  const [mode, setMode] = useState<'percent' | 'amount'>('percent');
+  const [typedMode, setMode] = useState<'percent' | 'amount'>('percent');
   const [disc, setDisc] = useState('');
   const [tipOn, setTipOn] = useState(false);
   const [tip, setTip] = useState('');
@@ -461,7 +475,12 @@ function CheckoutModal({ cart, customer, subtotal, catalog, fmt, onClose, onDone
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
 
-  const dv = Number(disc) || 0;
+  // A loyalty reward takes the place of the typed discount.
+  const ready = card?.rewards.filter((r) => r.state === 'ready') ?? [];
+  const [rewardAt, setRewardAt] = useState<number | null>(null);
+  const reward = ready.find((r) => r.stamps === rewardAt) ?? null;
+  const mode = reward ? 'percent' : typedMode;
+  const dv = reward ? reward.percent : Number(disc) || 0;
   const discError = mode === 'percent' && dv > 100 ? 'A percentage discount cannot be more than 100%.' : mode === 'amount' && dv > subtotal ? 'The discount cannot be more than the subtotal.' : '';
   const discount = discError ? 0 : cents(mode === 'percent' ? (subtotal * dv) / 100 : dv);
   const total = cents(subtotal - discount);
@@ -484,19 +503,20 @@ function CheckoutModal({ cart, customer, subtotal, catalog, fmt, onClose, onDone
   const complete = async () => {
     setError('');
     if (discError) return setError('Fix the discount first.');
-    if (!lines.length) return setError('Add at least one payment.');
-    const missingRef = lines.find((l) => typeOf(l.typeId)?.requiresReference && !l.reference.trim());
+    if (!lines.length && due > 0) return setError('Add at least one payment.');
+    const missingRef = due > 0 && lines.find((l) => typeOf(l.typeId)?.requiresReference && !l.reference.trim());
     if (missingRef) return setError(`Enter the ${typeOf(missingRef.typeId)!.name} reference number.`);
     if (remaining > 0) return setError(`${fmt(remaining)} is still to pay.`);
     if (nonCash > due) return setError('Card and other non-cash payments cannot be more than the bill. Only cash can give change.');
     const payments = lines.map((l, i) => ({ paymentTypeId: l.typeId, amount: eff[i], reference: l.reference.trim() || null })).filter((p) => p.amount > 0);
-    if (!payments.length) return setError('Add at least one payment.');
+    if (!payments.length && due > 0) return setError('Add at least one payment.');
     setSaving(true);
     try {
       const sale = await api.post<Sale>('/api/pos/sales', {
         customerId: customer?.id ?? null,
         items: cart.map((l) => ({ itemId: l.item.id, quantity: l.qty, staffUserId: l.staff?.id ?? null, ...(l.item.openPrice ? { unitPrice: unitOf(l) } : {}) })),
-        discount: dv > 0 ? { type: mode, value: dv } : null,
+        loyaltyReward: reward?.stamps ?? null,
+        discount: !reward && dv > 0 ? { type: mode, value: dv } : null,
         tip: tipAmount > 0 ? { amount: tipAmount, staffUserId: tipStaff || null } : null,
         payments,
       });
@@ -516,7 +536,24 @@ function CheckoutModal({ cart, customer, subtotal, catalog, fmt, onClose, onDone
           <UserRound className="h-4 w-4" />
           {customer ? <span><b className="text-slate-900">{customer.name}</b> · {customer.mobile}</span> : <span>Walk-in customer</span>}
         </p>
-        {catalog.canDiscount && (
+        {ready.length > 0 && (
+          <div className="space-y-2.5 rounded-xl border border-emerald-200 bg-emerald-50 p-3">
+            <p className="flex items-center gap-2 font-semibold text-emerald-800"><Stamp className="h-[18px] w-[18px]" /> Loyalty reward</p>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {ready.map((r) => {
+                const on = reward?.stamps === r.stamps;
+                return (
+                  <button key={r.stamps} type="button" aria-pressed={on} onClick={() => { setError(''); setRewardAt(on ? null : r.stamps); }}
+                    className={clsx('flex min-h-[48px] items-center justify-center gap-2 rounded-lg border px-3 font-bold', on ? 'border-emerald-700 bg-emerald-700 text-white' : 'border-emerald-300 bg-white text-emerald-800 hover:bg-emerald-100')}>
+                    {on && <CheckCircle2 className="h-4 w-4" />}{`${r.percent}% off (${r.stamps} stamps)`}
+                  </button>
+                );
+              })}
+            </div>
+            {reward && <p className="text-xs text-emerald-800">The reward is this bill's discount. Tap it again to take it off.</p>}
+          </div>
+        )}
+        {catalog.canDiscount && !reward && (
           <div>
             <p className="mb-2 font-semibold text-slate-800">Discount</p>
             <div className="flex items-center gap-2">
@@ -640,9 +677,10 @@ function SavedNotice({ sale, fmt, company, currency, onClose }: { sale: Sale | n
       <div className="min-w-0 flex-1 text-sm leading-snug">
         <p className="font-bold">Invoice {sale.invoiceNo} saved</p>
         <p className="truncate text-[13px] text-white/85">
-          {fmt(sale.total)} · {sale.payments.map((p) => p.paymentTypeName).join(' + ')}
+          {fmt(sale.total)} · {sale.payments.map((p) => p.paymentTypeName).join(' + ') || 'No payment'}
           {change > 0 && <> · <span className="font-semibold text-green-300">Change {fmt(change)}</span></>}
         </p>
+        {sale.loyalty && <p className="text-[13px] font-semibold text-green-300">{sale.loyalty.type === 'reward' ? 'Loyalty reward used' : `Stamp added: ${sale.loyalty.stampsAfter} now`}</p>}
       </div>
       <button type="button" onClick={() => printReceipt(sale, company, currency)}
         className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-white/40 px-3 text-[13px] font-semibold hover:bg-white/10">

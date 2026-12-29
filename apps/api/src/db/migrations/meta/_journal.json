@@ -148,6 +148,13 @@
       "when": 1797462000000,
       "tag": "0021_tip_default",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1797463000000,
+      "tag": "0022_loyalty",
+      "breakpoints": true
     }
   ]
 }

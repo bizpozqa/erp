@@ -4,6 +4,7 @@
  */
 import { sql } from 'drizzle-orm';
 import { date, foreignKey, index, integer, jsonb, numeric, pgTable, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import type { LoyaltyReward } from '@biz/shared';
 import { createdAt, id } from './common';
 import { branches, catalogItems, paymentTypes, tenants, users } from './tenant';
 
@@ -63,7 +64,8 @@ export const posSales = pgTable('pos_sales', {
   discountValue: numeric('discount_value', { precision: 14, scale: 2 }),
   discountAmount: numeric('discount_amount', { precision: 14, scale: 2 }).notNull().default('0'),
   total: numeric('total', { precision: 14, scale: 2 }).notNull(),
-  paymentTypeId: uuid('payment_type_id').notNull(),
+  /** Null when nothing was due, e.g. a 100% loyalty reward. */
+  paymentTypeId: uuid('payment_type_id'),
   paymentTypeName: text('payment_type_name').notNull(),
   paymentReference: text('payment_reference'),
   /** Tip on top of the bill, optionally for one staff member (null = shared). */
@@ -177,4 +179,48 @@ export const cashBookEntries = pgTable('cash_book_entries', {
 }, (t) => [
   index('cash_book_entries_day_idx').on(t.tenantId, t.branchId, t.businessDate),
   foreignKey({ columns: [t.tenantId, t.branchId], foreignColumns: [branches.tenantId, branches.id], name: 'cash_book_entries_branch_fk' }),
+]);
+
+/** Loyalty Stamps: the rewards of one company. No row = the default rewards. */
+export const loyaltySettings = pgTable('loyalty_settings', {
+  tenantId: uuid('tenant_id').primaryKey().references(() => tenants.id, { onDelete: 'cascade' }),
+  rewards: jsonb('rewards').$type<LoyaltyReward[]>().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** A customer's current stamp card. Customers without a row have no stamps yet. */
+export const loyaltyCards = pgTable('loyalty_cards', {
+  id: id(),
+  tenantId: uuid('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
+  customerId: uuid('customer_id').notNull(),
+  stamps: integer('stamps').notNull().default(0),
+  /** Rewards already used on this card, by the stamps they need. Emptied when a new card starts. */
+  used: jsonb('used').$type<number[]>().notNull().default([]),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  unique('loyalty_cards_customer_uq').on(t.tenantId, t.customerId),
+  foreignKey({ columns: [t.tenantId, t.customerId], foreignColumns: [customers.tenantId, customers.id], name: 'loyalty_cards_customer_fk' }).onDelete('cascade'),
+]);
+
+/** Every change to a stamp card: earned on a bill, reward used on a bill, or corrected by hand. */
+export const loyaltyEntries = pgTable('loyalty_entries', {
+  id: id(),
+  tenantId: uuid('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
+  customerId: uuid('customer_id').notNull(),
+  saleId: uuid('sale_id'),
+  /** 'earn' | 'reward' | 'adjust' */
+  type: text('type').notNull(),
+  change: integer('change').notNull(),
+  stampsAfter: integer('stamps_after').notNull(),
+  rewardStamps: integer('reward_stamps'),
+  rewardPercent: numeric('reward_percent', { precision: 5, scale: 2 }),
+  reason: text('reason'),
+  createdBy: uuid('created_by'),
+  createdByName: text('created_by_name'),
+  createdAt: createdAt(),
+}, (t) => [
+  index('loyalty_entries_customer_idx').on(t.tenantId, t.customerId, t.createdAt),
+  uniqueIndex('loyalty_entries_sale_uq').on(t.tenantId, t.saleId),
+  foreignKey({ columns: [t.tenantId, t.customerId], foreignColumns: [customers.tenantId, customers.id], name: 'loyalty_entries_customer_fk' }).onDelete('cascade'),
+  foreignKey({ columns: [t.tenantId, t.saleId], foreignColumns: [posSales.tenantId, posSales.id], name: 'loyalty_entries_sale_fk' }).onDelete('cascade'),
 ]);
