@@ -20,6 +20,7 @@ import { MasterDataPage } from './features/masters/MasterDataPage';
 import { ModuleConfigPage } from './features/modules/ModuleConfigPage';
 import { ModuleOverviewPage } from './features/modules/ModuleOverviewPage';
 import { ModulePlaceholderPage } from './features/modules/ModulePlaceholderPage';
+import { AppsPage } from './features/site/AppsPage';
 import { ContactPage, FeaturesPage, HomePage, PricingPage } from './features/site/MarketingPages';
 import { SignupPage, VerifyEmailPage } from './features/site/SignupPages';
 import { PosPage } from './features/pos/PosPage';
@@ -104,6 +105,7 @@ export function App() {
       {PUBLIC_SITE && (
         <>
           <Route path="/features" element={<FeaturesPage />} />
+          <Route path="/apps" element={<AppsPage />} />
           <Route path="/pricing" element={<PricingPage />} />
           <Route path="/contact" element={<ContactPage />} />
           <Route path="/signup" element={<PublicOnly><SignupPage /></PublicOnly>} />
