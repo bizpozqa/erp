@@ -6,7 +6,7 @@
 import { currentLocale } from '../../lib/i18n';
 import { useQuery } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { Download, Eye, Printer } from 'lucide-react';
+import { CalendarDays, Download, Eye, Printer } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { NavLink, useSearchParams } from 'react-router-dom';
 import { Button, Card, EmptyState, ErrorState, Modal, PageHeader, Spinner } from '../../components/ui';
@@ -77,6 +77,24 @@ export const shift = (d: string, days: number) => {
   return x.toISOString().slice(0, 10);
 };
 const fmtDay = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString(currentLocale(), { weekday: 'short', day: 'numeric', month: 'short' });
+/** 2026-12-30 → 30/12/2026 */
+const fmtDmy = (d: string) => d.split('-').reverse().join('/');
+
+/**
+ * Date picker that always reads DD/MM/YYYY. The browser's own date box follows the computer's
+ * regional format, so it sits invisible on top and only opens the calendar.
+ */
+function DateBox({ value, onChange, ...rest }: { id?: string; value: string; min?: string; max?: string; onChange: (v: string) => void }) {
+  return (
+    <span className="relative inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm tabular-nums text-slate-700 focus-within:border-blue-500 focus-within:ring-2 focus-within:ring-blue-100">
+      <span dir="ltr" translate="no">{fmtDmy(value)}</span>
+      <CalendarDays className="h-4 w-4 text-slate-500" aria-hidden />
+      <input {...rest} type="date" value={value} onChange={(e) => e.target.value && onChange(e.target.value)}
+        onClick={(e) => { try { e.currentTarget.showPicker(); } catch { /* the browser opens its own */ } }}
+        className="absolute inset-0 h-full w-full cursor-pointer opacity-0" />
+    </span>
+  );
+}
 
 /** Daily = today, Weekly = this week from Sunday, Monthly = this month. Custom = the From/To dates. */
 function presets(today: string) {
@@ -160,7 +178,7 @@ export function ReportsPage({ tab }: { tab: Tab }) {
         { key: 'bills', title: 'Bills' }, { key: 'amount', title: 'Sales' }, { key: 'commission', title: 'Commission' }, { key: 'tips', title: 'Tips' },
       ], r.staff, name);
     } else if (tab === 'daily') {
-      const rows = [...r.days].reverse().map((d) => withPay({ ...dailyRow(d), date: d.date }));
+      const rows = [...r.days].reverse().map((d) => withPay({ ...dailyRow(d), date: fmtDmy(d.date) }));
       if (r.days.length > 1) rows.push(withPay({ ...dailyRow({ ...r.totals, services: sum(r.days, 'services'), packages: sum(r.days, 'packages') }), date: 'Total' }));
       await exportRows([
         { key: 'date', title: 'Date', width: 14 }, { key: 'services', title: 'Service Count' }, { key: 'packages', title: 'Package' }, { key: 'bills', title: 'Bill Count' },
@@ -223,12 +241,10 @@ export function ReportsPage({ tab }: { tab: Tab }) {
           </button>
         </div>
         <label className="flex items-center gap-2 text-sm text-slate-600">From
-          <input id="report-from" type="date" value={from} max={today} onChange={(e) => e.target.value && set({ from: e.target.value, to: e.target.value > to ? e.target.value : to })}
-            className="rounded-lg border border-slate-300 px-2 py-1.5 text-sm" />
+          <DateBox id="report-from" value={from} max={today} onChange={(v) => set({ from: v, to: v > to ? v : to })} />
         </label>
         <label className="flex items-center gap-2 text-sm text-slate-600">To
-          <input type="date" value={to} min={from} onChange={(e) => e.target.value && set({ to: e.target.value })}
-            className="rounded-lg border border-slate-300 px-2 py-1.5 text-sm" />
+          <DateBox value={to} min={from} onChange={(v) => set({ to: v })} />
         </label>
         </>)}
         {isShifts && shiftView === 'open' && <span className="text-sm text-slate-500">Shifts that are open right now. Updates every 30 seconds.</span>}
@@ -355,7 +371,7 @@ function DailyTab({ r, money }: TabProps) {
         </>}
         foot={r.days.length > 1 ? <tr>{row('Total', { ...r.totals, services: sum(r.days, 'services'), packages: sum(r.days, 'packages') })}</tr> : undefined}
       >
-        {[...r.days].reverse().map((d) => <tr key={d.date}>{row(fmtDay(d.date), d)}</tr>)}
+        {[...r.days].reverse().map((d) => <tr key={d.date}>{row(fmtDmy(d.date), d)}</tr>)}
       </Table>
     </Card>
   );
