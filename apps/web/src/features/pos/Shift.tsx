@@ -24,6 +24,8 @@ export function useShift() {
     queryKey: ['pos', 'shift', me.activeBranchId],
     queryFn: () => api.get<{ shift: ShiftInfo | null; required: boolean }>('/api/pos/shift'),
     enabled: !!me.activeBranchId,
+    // An administrator can close this shift from the Shift Report; the till then asks for Day Open.
+    refetchInterval: 30_000,
   });
 }
 

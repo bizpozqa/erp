@@ -1067,6 +1067,11 @@ Object.assign(DICT, {
   'Not an expense': ['ليس مصروفًا', 'Gider değil'],
   'Supplies, repairs, rent, salaries. It comes off the net profit.': ['مستلزمات، إصلاحات، إيجار، رواتب. يُخصم من صافي الربح.', 'Malzeme, onarım, kira, maaş. Net kârdan düşülür.'],
   'Bank deposit, or cash taken by the owner. The net profit stays the same.': ['إيداع بنكي أو نقد أخذه المالك. لا يتغير صافي الربح.', 'Banka yatırma veya sahibinin aldığı nakit. Net kâr değişmez.'],
+  'Close shift': ['إغلاق الوردية', 'Vardiyayı kapat'],
+  'Keep open': ['إبقاؤها مفتوحة', 'Açık bırak'],
+  'To sell again, the cashier must press Day Open.': ['للبيع مرة أخرى، يجب على الكاشير الضغط على فتح اليوم.', 'Tekrar satış için kasiyer Gün Aç\'a basmalıdır.'],
+  'This shift is already closed.': ['هذه الوردية مغلقة بالفعل.', 'Bu vardiya zaten kapatılmış.'],
+  'Close the shifts of other cashiers': ['إغلاق ورديات الكاشيرين الآخرين', 'Diğer kasiyerlerin vardiyalarını kapatma'],
   'Service sales': ['مبيعات الخدمات', 'Hizmet satışları'],
 } satisfies Record<string, [string, string]>);
 
