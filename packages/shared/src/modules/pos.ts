@@ -11,6 +11,8 @@ export const POS = {
   shift: 'pos.shift.required',
   /** Cash Book: daily opening, cash sales, money added or taken out, and the day's closing. */
   cashbook: 'pos.cashbook.manage',
+  /** Cancel an invoice after it was billed. Administrators only by default; the company owner always can. */
+  cancel: 'pos.sales.cancel',
 } as const;
 
 export const posModule: ModuleManifest = {
@@ -26,7 +28,7 @@ export const posModule: ModuleManifest = {
   permissions: [
     // Kept as `pos.module.view` so roles that already open POS keep working: it lets staff sell.
     { key: POS.open, module: 'pos', resource: 'module', action: 'view', group: 'POS Billing', label: 'Open POS billing and make sales' },
-    ...resourcePermissions('pos', 'sales', 'POS sales', ['view'], { discount: 'Give discounts at checkout' }),
+    ...resourcePermissions('pos', 'sales', 'POS sales', ['view'], { discount: 'Give discounts at checkout', cancel: 'Cancel invoices' }),
     { key: POS.shift, module: 'pos', resource: 'shift', action: 'required', group: 'POS Billing', label: 'Works in shifts: must Day Open before selling and Close at the end', special: true },
     { key: POS.reports, module: 'pos', resource: 'reports', action: 'view', group: 'Reports', label: 'View sales reports and analysis' },
     { key: POS.cashbook, module: 'pos', resource: 'cashbook', action: 'manage', group: 'Cash Book', label: 'Open the Cash Book: set the daily opening, add and reduce cash' },
@@ -49,6 +51,7 @@ export const posModule: ModuleManifest = {
         { key: 'report-shifts', label: 'Shift Report', path: '/reports/shifts', permission: POS.reports },
         { key: 'report-daily', label: 'Daily Report', path: '/reports/daily', permission: POS.reports },
         { key: 'report-business-day', label: 'Business Day', path: '/reports/business-day', permission: POS.reports },
+        { key: 'report-canceled', label: 'Canceled Invoices', path: '/reports/canceled', permission: POS.reports },
       ],
     },
   ],

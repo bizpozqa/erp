@@ -2,7 +2,7 @@
  * POS Billing (/api/pos). Sales are made in the user's active branch. Prices, discounts and
  * totals are always worked out here from the master data, never taken from the browser.
  */
-import { normalizeMobile, POS, posCustomerSchema, posSaleSchema } from '@biz/shared';
+import { normalizeMobile, POS, posCancelSchema, posCustomerSchema, posSaleSchema } from '@biz/shared';
 import { and, asc, desc, eq, ilike, inArray, isNull, or, sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -12,7 +12,7 @@ import type { TenantUserContext } from '../../core/context';
 import { schema, withTenant, type Tx } from '../../core/db';
 import { badRequest, conflict, forbidden, notFound } from '../../core/errors';
 import { idParam, parse } from '../../core/validate';
-import { describeCard, lockCard, loyaltyOn, loyaltyRewards, pickReward, recordSale } from '../loyalty/loyalty.service';
+import { describeCard, lockCard, loyaltyOn, loyaltyRewards, pickReward, recordSale, reverseSale } from '../loyalty/loyalty.service';
 import { requireAnyPermission, requirePermission, userCtx } from '../../plugins/guards';
 
 const { catalogItems, categories, paymentTypes, users, posSales, posSaleItems, posSalePayments, branches, itemStock, packageItems, posShifts, tenants, customers, loyaltyCards, loyaltyEntries } = schema;
@@ -100,6 +100,27 @@ async function shiftReport(tx: Tx, a: TenantUserContext, sh: Shift) {
     payments: [...byType.values()].map(({ name, method, amount }) => ({ name, method, amount })),
     topService: top('service'), topProduct: top('product'), topPackage: top('package'),
   };
+}
+
+/**
+ * Takes sold products out of the branch's stock (direction -1) or puts them back (1); a package
+ * moves the products it contains. Only tracked products (with a stock row) change, and stock may go below zero.
+ */
+async function moveStock(tx: Tx, a: TenantUserContext, branchId: string, lines: { kind: string; itemId: string; quantity: string }[], direction: 1 | -1) {
+  const moved = new Map<string, number>();
+  const add = (id: string, q: number) => moved.set(id, (moved.get(id) ?? 0) + q);
+  for (const l of lines) if (l.kind === 'product') add(l.itemId, Number(l.quantity));
+  const pkgLines = lines.filter((l) => l.kind === 'package');
+  if (pkgLines.length) {
+    const comps = await tx.select({ packageId: packageItems.packageId, itemId: packageItems.itemId, quantity: packageItems.quantity, kind: catalogItems.kind })
+      .from(packageItems).innerJoin(catalogItems, eq(catalogItems.id, packageItems.itemId))
+      .where(and(eq(packageItems.tenantId, a.tenantId), inArray(packageItems.packageId, pkgLines.map((l) => l.itemId))));
+    for (const l of pkgLines) for (const c of comps) if (c.packageId === l.itemId && c.kind === 'product') add(c.itemId, Number(c.quantity) * Number(l.quantity));
+  }
+  for (const [itemId, q] of moved) {
+    await tx.update(itemStock).set({ quantity: sql`${itemStock.quantity} + ${q * direction}`, updatedAt: new Date() })
+      .where(and(eq(itemStock.tenantId, a.tenantId), eq(itemStock.branchId, branchId), eq(itemStock.itemId, itemId)));
+  }
 }
 
 export default async function posRoutes(app: FastifyInstance) {
@@ -471,27 +492,34 @@ export default async function posRoutes(app: FastifyInstance) {
 
       if (loyalty) await recordSale(tx, a, loyalty.card, loyalty.rewards, reward, s.id);
 
-      // Take sold products out of this branch's stock; a package takes out the products it contains.
-      // Only tracked products (with a stock row) change, and stock may go below zero.
-      const used = new Map<string, number>();
-      const addUse = (id: string, q: number) => used.set(id, (used.get(id) ?? 0) + q);
-      for (const l of lines) if (l.kind === 'product') addUse(l.itemId, Number(l.quantity));
-      const pkgLines = lines.filter((l) => l.kind === 'package');
-      if (pkgLines.length) {
-        const comps = await tx.select({ packageId: packageItems.packageId, itemId: packageItems.itemId, quantity: packageItems.quantity, kind: catalogItems.kind })
-          .from(packageItems).innerJoin(catalogItems, eq(catalogItems.id, packageItems.itemId))
-          .where(and(eq(packageItems.tenantId, a.tenantId), inArray(packageItems.packageId, pkgLines.map((l) => l.itemId))));
-        for (const l of pkgLines) for (const c of comps) if (c.packageId === l.itemId && c.kind === 'product') addUse(c.itemId, Number(c.quantity) * Number(l.quantity));
-      }
-      for (const [itemId, q] of used) {
-        await tx.update(itemStock).set({ quantity: sql`${itemStock.quantity} - ${q}`, updatedAt: new Date() })
-          .where(and(eq(itemStock.tenantId, a.tenantId), eq(itemStock.branchId, branchId), eq(itemStock.itemId, itemId)));
-      }
+      await moveStock(tx, a, branchId, lines, -1);
       await audit(tx, req, { action: 'pos.sale.create', entityType: 'pos_sale', entityId: s.id, summary: `Sale ${invoiceNo(s.number)} for ${due.toFixed(2)} by ${s.paymentTypeName}` });
       return s;
     });
     reply.status(201);
     return getSale(a, sale.id);
+  });
+
+  /**
+   * Cancel an invoice. It keeps its number and lines but stops counting everywhere (reports,
+   * commission, tips, shifts and Cash Book read completed sales only). Stock and stamps are put back.
+   */
+  app.post('/sales/:id/cancel', { preHandler: [requirePermission(POS.cancel)] }, async (req) => {
+    const a = userCtx(req);
+    const id = idParam((req.params as any).id, 'Sale');
+    const body = parse(posCancelSchema, req.body);
+    await withTenant(a.tenantId, async (tx) => {
+      // The row lock keeps two people from canceling (and restocking) the same bill twice.
+      const [s] = await tx.select().from(posSales).where(and(eq(posSales.tenantId, a.tenantId), eq(posSales.id, id))).for('update');
+      if (!s || (!a.allBranches && !a.branches.some((b) => b.id === s.branchId))) throw notFound('Sale');
+      if (s.status !== 'completed') throw conflict('This invoice is already canceled.');
+      await tx.update(posSales).set({ status: 'canceled', canceledAt: new Date(), canceledBy: a.userId, canceledByName: a.user.fullName, cancelReason: body.reason }).where(eq(posSales.id, id));
+      const lines = await tx.select().from(posSaleItems).where(eq(posSaleItems.saleId, id));
+      await moveStock(tx, a, s.branchId, lines, 1);
+      await reverseSale(tx, a, id, invoiceNo(s.number));
+      await audit(tx, req, { action: 'pos.sale.cancel', entityType: 'pos_sale', entityId: id, summary: `Invoice ${invoiceNo(s.number)} for ${s.total} canceled${body.reason ? `: ${body.reason}` : ''}` });
+    });
+    return getSale(a, id);
   });
 
   const listQuery = z.object({ page: z.coerce.number().int().min(1).default(1), pageSize: z.coerce.number().int().min(1).max(100).default(20) });

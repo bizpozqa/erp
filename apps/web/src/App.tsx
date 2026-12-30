@@ -160,6 +160,7 @@ export function App() {
         <Route path="reports/shifts" element={<Guard perm={POS.reports}><ReportsPage tab="shifts" /></Guard>} />
         <Route path="reports/daily" element={<Guard perm={POS.reports}><ReportsPage tab="daily" /></Guard>} />
         <Route path="reports/business-day" element={<Guard perm={POS.reports}><ReportsPage tab="business-day" /></Guard>} />
+        <Route path="reports/canceled" element={<Guard perm={POS.reports}><ReportsPage tab="canceled" /></Guard>} />
         <Route path="cashbook" element={<Guard perm={POS.cashbook}><CashBookPage /></Guard>} />
         <Route path="settings/general" element={<Guard perm={P.settingsGeneral.view}><GeneralSettingsPage /></Guard>} />
         <Route path="settings/localization" element={<Guard perm={P.settingsLocalization.view}><LocalizationSettingsPage /></Guard>} />

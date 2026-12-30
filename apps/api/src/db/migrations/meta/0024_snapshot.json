@@ -1,6 +1,6 @@
 {
   "id": "b92c740f-4c52-4489-ab1d-6da56e11f90b",
-  "prevId": "415ca9fa-eda9-41dc-9b53-153d610e8a92",
+  "prevId": "de45c036-4124-47e1-a80a-c24990b258d8",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -4961,6 +4961,30 @@
           "notNull": true,
           "default": "'completed'"
         },
+        "canceled_at": {
+          "name": "canceled_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "canceled_by": {
+          "name": "canceled_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "canceled_by_name": {
+          "name": "canceled_by_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "cancel_reason": {
+          "name": "cancel_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "shift_id": {
           "name": "shift_id",
           "type": "uuid",
@@ -5044,6 +5068,28 @@
             }
           ],
           "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "pos_sales_canceled_idx": {
+          "name": "pos_sales_canceled_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "canceled_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"pos_sales\".\"canceled_at\" is not null",
           "concurrently": false,
           "method": "btree",
           "with": {}

@@ -74,7 +74,12 @@ export const posSales = pgTable('pos_sales', {
   tipStaffName: text('tip_staff_name'),
   amountReceived: numeric('amount_received', { precision: 14, scale: 2 }),
   changeDue: numeric('change_due', { precision: 14, scale: 2 }),
+  /** 'completed' | 'canceled'. Every report, shift and cash book counts completed sales only. */
   status: text('status').notNull().default('completed'),
+  canceledAt: timestamp('canceled_at', { withTimezone: true }),
+  canceledBy: uuid('canceled_by'),
+  canceledByName: text('canceled_by_name'),
+  cancelReason: text('cancel_reason'),
   /** The cashier's shift and the business day the sale counts for (null for sales made before shifts). */
   shiftId: uuid('shift_id'),
   businessDate: date('business_date'),
@@ -94,6 +99,7 @@ export const posSales = pgTable('pos_sales', {
   foreignKey({ columns: [t.tenantId, t.tipStaffUserId], foreignColumns: [users.tenantId, users.id], name: 'pos_sales_tip_staff_fk' }),
   foreignKey({ columns: [t.tenantId, t.shiftId], foreignColumns: [posShifts.tenantId, posShifts.id], name: 'pos_sales_shift_fk' }),
   index('pos_sales_shift_idx').on(t.shiftId),
+  index('pos_sales_canceled_idx').on(t.tenantId, t.canceledAt).where(sql`${t.canceledAt} is not null`),
   foreignKey({ columns: [t.tenantId, t.customerId], foreignColumns: [customers.tenantId, customers.id], name: 'pos_sales_customer_fk' }),
   index('pos_sales_customer_idx').on(t.tenantId, t.customerId),
 ]);

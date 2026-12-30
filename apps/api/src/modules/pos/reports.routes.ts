@@ -513,7 +513,46 @@ export async function shiftReport(a: TenantUserContext, input: unknown) {
   });
 }
 
+/**
+ * Canceled invoices, by the day they were canceled (branch time), newest first. They are not part
+ * of any other report.
+ */
+export async function canceledReport(a: TenantUserContext, input: unknown) {
+  const q = parse(query, input);
+  return withTenant(a.tenantId, async (tx) => {
+    const [{ today }] = await tx.select({ today: sql<string>`(now() at time zone ${tenants.timezone})::date::text` })
+      .from(tenants).where(eq(tenants.id, a.tenantId));
+    const from = q.from ?? q.to ?? today;
+    const to = q.to ?? q.from ?? today;
+    if (from > to) throw badRequest('The start date is after the end date.');
+    const allowed = a.allBranches ? null : a.branches.map((b) => b.id);
+    if (q.branchId && allowed && !allowed.includes(q.branchId)) throw badRequest('You do not have access to that branch.');
+    const branchIds = q.branchId ? [q.branchId] : allowed;
+    const canceledLocal = sql`(${posSales.canceledAt} at time zone coalesce(${branches.timezone}, ${tenants.timezone}, 'UTC'))`;
+
+    const rows = await tx
+      .select({
+        id: posSales.id, number: posSales.number, businessDate: posSales.businessDate, branchName: branches.name, cashierName: posSales.cashierName,
+        customerName: posSales.customerName, paidBy: posSales.paymentTypeName, total: posSales.total,
+        canceledAt: sql<string>`to_char(${canceledLocal}, 'YYYY-MM-DD HH12:MI AM')`,
+        canceledBy: posSales.canceledByName, reason: posSales.cancelReason,
+      })
+      .from(posSales)
+      .innerJoin(branches, eq(branches.id, posSales.branchId))
+      .innerJoin(tenants, eq(tenants.id, posSales.tenantId))
+      .where(and(
+        eq(posSales.tenantId, a.tenantId), eq(posSales.status, 'canceled'),
+        sql`${canceledLocal}::date between ${from}::date and ${to}::date`,
+        branchIds ? (branchIds.length ? inArray(posSales.branchId, branchIds) : sql`false`) : undefined,
+      ))
+      .orderBy(desc(posSales.canceledAt));
+    const invoices = rows.map(({ number, ...r }) => ({ ...r, invoiceNo: invoiceNo(number), total: Number(r.total) }));
+    return { from, to, today, branchId: q.branchId ?? null, totals: { invoices: invoices.length, value: cents(invoices.reduce((n, x) => n + x.total, 0)) }, invoices };
+  });
+}
+
 export default async function reportRoutes(app: FastifyInstance) {
+  app.get('/canceled', { preHandler: [requirePermission(POS.reports)] }, async (req) => canceledReport(userCtx(req), req.query));
   app.get('/shifts', { preHandler: [requirePermission(POS.reports)] }, async (req) => shiftReport(userCtx(req), req.query));
   app.get('/sales', { preHandler: [requirePermission(POS.reports)] }, async (req) => salesReport(userCtx(req), req.query));
   app.get('/commission', { preHandler: [requirePermission(POS.reports)] }, async (req) => commissionReport(userCtx(req), req.query));
