@@ -186,8 +186,16 @@ describe('Shift report', () => {
     expect((await owner.get('/api/pos/reports/shifts?status=open&from=2020-01-01&to=2020-01-02')).json().shifts).toHaveLength(0);
     expect((await owner.get('/api/pos/reports/shifts?status=closed')).json().shifts).toHaveLength(0);
 
+    // The owner closes it from the shift card; a cashier may not, and it closes only once.
     const cashier = api(app, await login(app, 'ACME', 'acme.cashier.mall'));
-    expect((await cashier.post('/api/pos/shift/close')).statusCode).toBe(200);
+    expect((await cashier.post(`/api/pos/shifts/${mia.id}/close`)).statusCode).toBe(403);
+    const other = api(app, await login(app, 'GLOBEX', 'globex.owner'));
+    expect((await other.post(`/api/pos/shifts/${mia.id}/close`)).statusCode).toBe(404);
+    const done = await owner.post(`/api/pos/shifts/${mia.id}/close`);
+    expect(done.statusCode, done.body).toBe(200);
+    expect(done.json()).toMatchObject({ cashier: 'Mia Cashier', bills: 1, sales: 3000 });
+    expect((await owner.post(`/api/pos/shifts/${mia.id}/close`)).statusCode).toBe(409);
+    expect((await cashier.get('/api/pos/shift')).json()).toMatchObject({ shift: null, required: true });
     const closed = (await owner.get('/api/pos/reports/shifts?status=closed')).json();
     expect(closed.shifts).toHaveLength(1);
     expect(closed.shifts[0]).toMatchObject({ cashierName: 'Mia Cashier', status: 'closed', invoiceValue: 3000 });

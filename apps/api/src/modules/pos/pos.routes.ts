@@ -4,7 +4,7 @@
  */
 import { normalizeMobile, POS, posCancelSchema, posCustomerSchema, posSaleSchema } from '@biz/shared';
 import { and, asc, desc, eq, ilike, inArray, isNull, or, sql } from 'drizzle-orm';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { isModuleEnabledForBranch } from '../../core/access';
 import { audit } from '../../core/audit';
@@ -44,10 +44,21 @@ type Shift = typeof posShifts.$inferSelect;
 const needsShift = (a: TenantUserContext) => !a.user.isOwner && a.permissions.has(POS.shift);
 
 /** The user's open shift at this branch, if any. */
-async function openShift(tx: Tx, a: TenantUserContext, branchId: string): Promise<Shift | null> {
-  const [sh] = await tx.select().from(posShifts)
+async function openShift(tx: Tx, a: TenantUserContext, branchId: string, lock?: 'share' | 'update'): Promise<Shift | null> {
+  const q = tx.select().from(posShifts)
     .where(and(eq(posShifts.tenantId, a.tenantId), eq(posShifts.branchId, branchId), eq(posShifts.userId, a.userId), isNull(posShifts.closedAt)));
+  const [sh] = lock ? await q.for(lock) : await q;
   return sh ?? null;
+}
+
+/** Closes a shift the caller has locked for update, so no bill can slip in after its report is made. */
+async function closeShift(tx: Tx, req: FastifyRequest, a: TenantUserContext, sh: Shift) {
+  const closedAt = new Date();
+  const report = await shiftReport(tx, a, { ...sh, closedAt });
+  await tx.update(posShifts).set({ closedAt, report }).where(eq(posShifts.id, sh.id));
+  const who = sh.userId === a.userId ? `Day closed by ${a.user.fullName}` : `Shift of ${sh.userName} closed by ${a.user.fullName}`;
+  await audit(tx, req, { action: 'pos.shift.close', entityType: 'pos_shift', entityId: sh.id, summary: `${who}: ${report.bills} bills, ${report.sales.toFixed(2)}` });
+  return report;
 }
 
 /**
@@ -167,13 +178,21 @@ export default async function posRoutes(app: FastifyInstance) {
   app.post('/shift/close', { preHandler: [requirePermission(POS.open)] }, async (req) => {
     const a = userCtx(req);
     return withTenant(a.tenantId, async (tx) => {
-      const sh = await openShift(tx, a, await activeBranch(tx, a));
+      const sh = await openShift(tx, a, await activeBranch(tx, a), 'update');
       if (!sh) throw badRequest('The day is not open.');
-      const closedAt = new Date();
-      const report = await shiftReport(tx, a, { ...sh, closedAt });
-      await tx.update(posShifts).set({ closedAt, report }).where(eq(posShifts.id, sh.id));
-      await audit(tx, req, { action: 'pos.shift.close', entityType: 'pos_shift', entityId: sh.id, summary: `Day closed by ${a.user.fullName}: ${report.bills} bills, ${report.sales.toFixed(2)}` });
-      return report;
+      return closeShift(tx, req, a, sh);
+    });
+  });
+
+  /** Close another cashier's shift (Shift Report → Open shifts). */
+  app.post('/shifts/:id/close', { preHandler: [requirePermission(POS.closeShift)] }, async (req) => {
+    const a = userCtx(req);
+    const id = idParam((req.params as any).id, 'Shift');
+    return withTenant(a.tenantId, async (tx) => {
+      const [sh] = await tx.select().from(posShifts).where(and(eq(posShifts.tenantId, a.tenantId), eq(posShifts.id, id))).for('update');
+      if (!sh || (!a.allBranches && !a.branches.some((b) => b.id === sh.branchId))) throw notFound('Shift');
+      if (sh.closedAt) throw conflict('This shift is already closed.');
+      return closeShift(tx, req, a, sh);
     });
   });
 
@@ -364,7 +383,7 @@ export default async function posRoutes(app: FastifyInstance) {
       const branchId = await activeBranch(tx, a);
       // Sales belong to the cashier's open day (Day Open → Close).
       // Others sell straight away and their sales count on today's date in the branch's time zone.
-      const shift = needsShift(a) ? await openShift(tx, a, branchId) : null;
+      const shift = needsShift(a) ? await openShift(tx, a, branchId, 'share') : null;
       if (!shift && needsShift(a)) throw badRequest('Open the day first (Day Open).', { code: 'DAY_NOT_OPEN' });
       const businessDate = shift?.businessDate ?? (await tx
         .select({ day: sql<string>`(now() at time zone coalesce(${branches.timezone}, ${tenants.timezone}, 'UTC'))::date::text` })

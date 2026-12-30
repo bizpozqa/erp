@@ -13,6 +13,8 @@ export const POS = {
   cashbook: 'pos.cashbook.manage',
   /** Cancel an invoice after it was billed. Administrators only by default; the company owner always can. */
   cancel: 'pos.sales.cancel',
+  /** Close another cashier's open shift from the Shift Report. Administrators only by default; the company owner always can. */
+  closeShift: 'pos.shift.close',
 } as const;
 
 export const posModule: ModuleManifest = {
@@ -30,6 +32,7 @@ export const posModule: ModuleManifest = {
     { key: POS.open, module: 'pos', resource: 'module', action: 'view', group: 'POS Billing', label: 'Open POS billing and make sales' },
     ...resourcePermissions('pos', 'sales', 'POS sales', ['view'], { discount: 'Give discounts at checkout', cancel: 'Cancel invoices' }),
     { key: POS.shift, module: 'pos', resource: 'shift', action: 'required', group: 'POS Billing', label: 'Works in shifts: must Day Open before selling and Close at the end', special: true },
+    { key: POS.closeShift, module: 'pos', resource: 'shift', action: 'close', group: 'POS Billing', label: 'Close the shifts of other cashiers', special: true },
     { key: POS.reports, module: 'pos', resource: 'reports', action: 'view', group: 'Reports', label: 'View sales reports and analysis' },
     { key: POS.cashbook, module: 'pos', resource: 'cashbook', action: 'manage', group: 'Cash Book', label: 'Open the Cash Book: set the daily opening, add and reduce cash' },
   ],

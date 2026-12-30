@@ -7,7 +7,7 @@ import { currentLocale } from '../../lib/i18n';
 import { POS } from '@biz/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { Ban, CalendarDays, Download, Eye, Printer } from 'lucide-react';
+import { Ban, CalendarDays, Download, Eye, Printer, X } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { NavLink, useSearchParams } from 'react-router-dom';
 import { Alert, Button, Card, EmptyState, ErrorState, Field, Modal, PageHeader, Spinner, Textarea, toast } from '../../components/ui';
@@ -801,11 +801,44 @@ export function ShiftStatus({ status }: { status: 'open' | 'closed' }) {
     : <span className="inline-flex rounded-full bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-600">Closed</span>;
 }
 
+/** Asks before closing another cashier's shift. */
+function CloseShiftModal({ shift: x, money, onClose }: { shift: ShiftRow; money: (v: number) => string; onClose: () => void }) {
+  const qc = useQueryClient();
+  const close = useMutation({
+    mutationFn: () => api.post(`/api/pos/shifts/${x.id}/close`),
+    onSuccess: () => { toast.success('Shift closed'); onClose(); void qc.invalidateQueries(); },
+  });
+  const row = 'flex justify-between gap-3 border-b border-slate-100 px-3 py-2 last:border-0';
+  const val = 'font-semibold tabular-nums text-slate-900';
+  return (
+    <Modal open onClose={() => !close.isPending && onClose()} title="Close shift"
+      footer={<>
+        <Button variant="secondary" onClick={onClose} disabled={close.isPending}>Keep open</Button>
+        <Button variant="danger" onClick={() => close.mutate()} loading={close.isPending}>Close shift</Button>
+      </>}>
+      <div className="space-y-3 text-sm text-slate-600">
+        <div className="rounded-xl border border-slate-200">
+          <div className={row}><span>Cashier</span><span className={val} translate="no">{x.cashierName}</span></div>
+          <div className={row}><span>Branch</span><span className={val} translate="no">{x.branchName}</span></div>
+          <div className={row}><span>Shift start</span><span className={val}>{fmtStamp(x.opened)}</span></div>
+          <div className={row}><span>Invoice value ({x.bills} bill{x.bills === 1 ? '' : 's'})</span><span className={val}>{money(x.invoiceValue)}</span></div>
+          <div className={row}><span>Commission</span><span className={val}>{money(x.commission)}</span></div>
+        </div>
+        <p>To sell again, the cashier must press Day Open.</p>
+        {close.error && <Alert tone="error">{(close.error as Error).message}</Alert>}
+      </div>
+    </Modal>
+  );
+}
+
 function ShiftsTab({ r, money }: { r: ShiftReport; money: (v: number) => string }) {
   const t = r.totals;
+  const { can } = useAuth();
+  const [closing, setClosing] = useState<ShiftRow | null>(null);
   if (r.status === 'open') {
     if (!r.shifts.length) return <Card><EmptyState title="No shifts open" description="Cashiers appear here after they press Day Open." /></Card>;
     return (
+      <>
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {r.shifts.map((x) => (
           <div key={x.id} className="rounded-xl border border-slate-200 bg-white p-4">
@@ -818,19 +851,27 @@ function ShiftsTab({ r, money }: { r: ShiftReport; money: (v: number) => string 
             </div>
             <p className="mt-3 text-xs text-slate-500">Shift start</p>
             <p className="text-sm font-medium text-slate-800">{fmtStamp(x.opened)}</p>
-            <div className="mt-3 grid grid-cols-2 gap-3 border-t border-slate-100 pt-3">
-              <div>
+            <div className="mt-3 flex items-end gap-3 border-t border-slate-100 pt-3">
+              <div className="min-w-0 flex-1">
                 <p className="text-xs text-slate-500">Invoice value ({x.bills} bill{x.bills === 1 ? '' : 's'})</p>
                 <p className="text-lg font-semibold tabular-nums text-slate-900">{money(x.invoiceValue)}</p>
               </div>
-              <div>
+              <div className="min-w-0 flex-1">
                 <p className="text-xs text-slate-500">Commission</p>
                 <p className="text-lg font-semibold tabular-nums text-slate-900">{money(x.commission)}</p>
               </div>
+              {can(POS.closeShift) && (
+                <button type="button" title="Close shift" aria-label="Close shift" onClick={() => setClosing(x)}
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-red-200 bg-red-50 text-red-700 hover:border-red-600 hover:bg-red-600 hover:text-white">
+                  <X className="h-[18px] w-[18px]" />
+                </button>
+              )}
             </div>
           </div>
         ))}
       </div>
+      {closing && <CloseShiftModal shift={r.shifts.find((x) => x.id === closing.id) ?? closing} money={money} onClose={() => setClosing(null)} />}
+      </>
     );
   }
   return (
