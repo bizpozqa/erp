@@ -82,6 +82,14 @@ describe('CSRF protection', () => {
     expect(wrong.statusCode).toBe(403);
   });
 
+  it('lets the password reset form work while signed in elsewhere (e.g. platform admin tab)', async () => {
+    const p = await platformLogin(app);
+    const res = await app.inject({ method: 'POST', url: '/api/auth/forgot-password', headers: { cookie: p.cookie, 'x-requested-with': 't' }, payload: { companyCode: 'ACME', email: 'owner@acme.test' } });
+    expect(res.statusCode).toBe(200);
+    const noHeader = await app.inject({ method: 'POST', url: '/api/auth/forgot-password', headers: { cookie: p.cookie }, payload: { companyCode: 'ACME', email: 'owner@acme.test' } });
+    expect(noHeader.statusCode).toBe(403);
+  });
+
   it('refuses anonymous posts without the custom header', async () => {
     const res = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { companyCode: 'ACME', identifier: 'acme.owner', password: 'Demo@12345' } });
     expect(res.statusCode).toBe(403);
