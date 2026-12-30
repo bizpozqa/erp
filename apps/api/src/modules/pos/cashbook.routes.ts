@@ -32,6 +32,8 @@ const entryBody = z.object({
   paidTo: z.string().trim().min(1, 'Enter who it was paid to').max(120),
   reason: z.string().trim().min(1, 'Enter the reason for the payment').max(300),
   amount: money.refine((v) => v > 0, 'Enter an amount above 0'),
+  /** Only for 'reduce': false = cash that is not a cost, such as a bank deposit. */
+  isExpense: z.boolean().default(true),
 });
 
 const prevDay = (d: string) => {
@@ -57,7 +59,7 @@ async function branchToday(tx: Tx, a: TenantUserContext, branchId: string) {
   return b;
 }
 
-type Row = { id: string; kind: 'sale' | 'add' | 'reduce'; at: string; time: string; title: string; detail: string; by: string | null; amount: number };
+type Row = { id: string; kind: 'sale' | 'add' | 'reduce'; at: string; time: string; title: string; detail: string; by: string | null; amount: number; isExpense?: boolean };
 
 /** Everything in the book for one branch and day, in time order. */
 async function dayBook(tx: Tx, a: TenantUserContext, branchId: string, date: string) {
@@ -81,7 +83,7 @@ async function dayBook(tx: Tx, a: TenantUserContext, branchId: string, date: str
   for (const p of pays) cashBy.set(p.saleId, (cashBy.get(p.saleId) ?? 0) + Number(p.amount));
 
   const entries = await tx
-    .select({ id: cashBookEntries.id, type: cashBookEntries.type, paidTo: cashBookEntries.paidTo, reason: cashBookEntries.reason, amount: cashBookEntries.amount, by: cashBookEntries.createdByName, createdAt: cashBookEntries.createdAt, time: localTime(cashBookEntries.createdAt) })
+    .select({ id: cashBookEntries.id, type: cashBookEntries.type, paidTo: cashBookEntries.paidTo, reason: cashBookEntries.reason, amount: cashBookEntries.amount, isExpense: cashBookEntries.isExpense, by: cashBookEntries.createdByName, createdAt: cashBookEntries.createdAt, time: localTime(cashBookEntries.createdAt) })
     .from(cashBookEntries)
     .innerJoin(branches, eq(branches.id, cashBookEntries.branchId))
     .innerJoin(tenants, eq(tenants.id, cashBookEntries.tenantId))
@@ -96,7 +98,7 @@ async function dayBook(tx: Tx, a: TenantUserContext, branchId: string, date: str
     rows.push({ id: s.id, kind: 'sale', at: new Date(s.createdAt).toISOString(), time: s.time, title: `Cash sale ${invoiceNo(s.number)}`, detail: s.customerName ? `Customer: ${s.customerName}` : 'Walk-in customer', by: s.cashierName, amount: cash });
   }
   for (const e of entries) {
-    rows.push({ id: e.id, kind: e.type === 'reduce' ? 'reduce' : 'add', at: new Date(e.createdAt).toISOString(), time: e.time, title: e.paidTo, detail: e.reason, by: e.by, amount: Number(e.amount) });
+    rows.push({ id: e.id, kind: e.type === 'reduce' ? 'reduce' : 'add', at: new Date(e.createdAt).toISOString(), time: e.time, title: e.paidTo, detail: e.reason, by: e.by, amount: Number(e.amount), ...(e.type === 'reduce' ? { isExpense: e.isExpense } : {}) });
   }
   rows.sort((x, y) => x.at.localeCompare(y.at));
 
@@ -168,11 +170,11 @@ export default async function cashBookRoutes(app: FastifyInstance) {
       await checkDay(tx, a, branchId, body.date);
       const [row] = await tx.insert(cashBookEntries).values({
         tenantId: a.tenantId, branchId, businessDate: body.date, type: body.type, paidTo: body.paidTo, reason: body.reason,
-        amount: cents(body.amount).toFixed(2), createdBy: a.userId, createdByName: a.user.fullName,
+        amount: cents(body.amount).toFixed(2), isExpense: body.isExpense, createdBy: a.userId, createdByName: a.user.fullName,
       }).returning({ id: cashBookEntries.id });
       await audit(tx, req, {
         action: `pos.cashbook.${body.type}`, entityType: 'cash_book_entry', entityId: row.id,
-        summary: `Cash Book ${body.type === 'add' ? 'add' : 'reduce'} ${cents(body.amount).toFixed(2)} on ${body.date}: ${body.paidTo} (${body.reason})`,
+        summary: `Cash Book ${body.type === 'add' ? 'add' : 'reduce'} ${cents(body.amount).toFixed(2)} on ${body.date}: ${body.paidTo} (${body.reason})${body.type === 'reduce' && !body.isExpense ? ', not an expense' : ''}`,
       });
     });
     return cashBook(a, { date: body.date, branchId });

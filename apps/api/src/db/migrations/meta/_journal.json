@@ -155,6 +155,20 @@
       "when": 1797463000000,
       "tag": "0022_loyalty",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1797464000000,
+      "tag": "0023_canceled_invoices",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1797465000000,
+      "tag": "0024_cash_book_expense",
+      "breakpoints": true
     }
   ]
 }

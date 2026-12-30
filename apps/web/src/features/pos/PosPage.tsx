@@ -477,11 +477,13 @@ function CheckoutModal({ cart, customer, card, subtotal, catalog, fmt, onClose, 
   const [saving, setSaving] = useState(false);
   const [settings, setSettings] = useState(false);
   const closeSettings = () => setSettings(false);
-  // One-tap payment: tapping Cash or Card pays the whole bill and saves the sale.
+  // Quick payment: pick Cash or Card, then Pay takes the whole bill and saves the sale.
   // "Split payment" goes back to the payment lines for this bill only.
   const [oneTap, setOneTap] = useOneTapPay();
   const [split, setSplit] = useState(false);
   const quick = oneTap && !split;
+  const [picked, setPicked] = useState<PayType | null>(null);
+  const [pickedRef, setPickedRef] = useState('');
 
   // A loyalty reward takes the place of the typed discount.
   const ready = card?.rewards.filter((r) => r.state === 'ready') ?? [];
@@ -514,7 +516,8 @@ function CheckoutModal({ cart, customer, card, subtotal, catalog, fmt, onClose, 
     if (discError) return setError('Fix the discount first.');
     let payments: { paymentTypeId: string; amount: number; reference: string | null }[];
     if (whole || due === 0) {
-      payments = whole && due > 0 ? [{ paymentTypeId: whole.id, amount: due, reference: null }] : [];
+      if (due > 0 && whole?.requiresReference && !pickedRef.trim()) return setError(`Enter the ${whole.name} reference number.`);
+      payments = whole && due > 0 ? [{ paymentTypeId: whole.id, amount: due, reference: (whole.requiresReference && pickedRef.trim()) || null }] : [];
     } else {
       if (!lines.length) return setError('Add at least one payment.');
       const missingRef = lines.find((l) => typeOf(l.typeId)?.requiresReference && !l.reference.trim());
@@ -543,17 +546,18 @@ function CheckoutModal({ cart, customer, card, subtotal, catalog, fmt, onClose, 
   };
 
   const tapPayment = (p: PayType) => {
-    // A type that needs a reference number cannot finish in one tap: open its line to type it.
-    if (quick && !(p.requiresReference && due > 0)) return void complete(p);
     setError('');
-    const line = { key: nextKey++, typeId: p.id, amount: '', reference: '' };
-    if (quick) { setSplit(true); setLines([line]); } else setLines((ls) => [...ls, line]);
+    if (!quick) return setLines((ls) => [...ls, { key: nextKey++, typeId: p.id, amount: '', reference: '' }]);
+    if (p.id !== picked?.id) setPickedRef('');
+    setPicked(p);
   };
 
   return (
     // While the settings pop-up is open, Escape closes only that one.
     <Modal open onClose={settings ? closeSettings : onClose} title="Checkout"
-      footer={<><Button variant="secondary" onClick={onClose}>Back</Button>{(!quick || due === 0) && <Button onClick={() => complete()} loading={saving} className="bg-green-600 hover:bg-green-700">Complete sale · {fmt(due)}</Button>}</>}>
+      footer={<><Button variant="secondary" onClick={onClose} className={quick && due > 0 ? 'h-12' : undefined}>Back</Button>{quick && due > 0
+        ? <Button onClick={() => picked && complete(picked)} disabled={!picked} loading={saving} className="h-12 flex-1 bg-green-600 text-base hover:bg-green-700 disabled:!bg-green-300">Pay · {fmt(due)}</Button>
+        : <Button onClick={() => complete()} loading={saving} className="bg-green-600 hover:bg-green-700">Complete sale · {fmt(due)}</Button>}</>}>
       <div className="space-y-5 text-sm">
         <div className="flex items-center justify-between gap-3">
         <p className="flex min-w-0 items-center gap-2 text-slate-600">
@@ -644,21 +648,26 @@ function CheckoutModal({ cart, customer, card, subtotal, catalog, fmt, onClose, 
             <p className="font-semibold text-slate-800">Payment</p>
             {oneTap && due > 0 && (
               <button type="button" disabled={saving} onClick={() => { setError(''); setSplit(!split); }} className="text-sm font-semibold text-brand-700 hover:underline">
-                {split ? 'Back to one-tap payment' : 'Split payment'}
+                {split ? 'Back to quick payment' : 'Split payment'}
               </button>
             )}
           </div>
-          <p className="mb-2 text-xs text-slate-500">{quick ? 'Tap a payment type to pay the full amount and complete the sale.' : 'Tap a payment type to add it. Use more than one to split the bill; an empty amount pays the rest.'}</p>
+          <p className="mb-2 text-xs text-slate-500">{quick ? 'Select a payment type, then tap Pay.' : 'Tap a payment type to add it. Use more than one to split the bill; an empty amount pays the rest.'}</p>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
             {catalog.paymentTypes.map((p) => (
-              <button key={p.id} type="button" disabled={saving} onClick={() => tapPayment(p)}
-                className={clsx('min-h-[52px] rounded-lg border text-[15px] font-bold disabled:opacity-60',
-                  quick ? 'border-green-600 bg-green-600 text-white hover:bg-green-700' : 'border-slate-300 bg-white text-slate-700 hover:border-brand-600 hover:bg-brand-50')}>
-                {!quick && '+ '}{p.name}
+              <button key={p.id} type="button" disabled={saving} onClick={() => tapPayment(p)} aria-pressed={quick ? picked?.id === p.id : undefined}
+                className={clsx('flex min-h-[52px] items-center justify-center gap-1.5 rounded-lg border text-[15px] font-bold disabled:opacity-60',
+                  quick && picked?.id === p.id ? 'border-brand-600 bg-brand-50 text-brand-700 ring-2 ring-brand-600' : 'border-slate-300 bg-white text-slate-700 hover:border-brand-600 hover:bg-brand-50')}>
+                {quick && picked?.id === p.id && <CheckCircle2 className="h-[18px] w-[18px]" />}
+                <span>{!quick && '+ '}{p.name}</span>
               </button>
             ))}
           </div>
           {!catalog.paymentTypes.length && <Alert tone="warning">No payment types yet. Add them in Masters › Payment Types.</Alert>}
+          {quick && picked?.requiresReference && (
+            <Input value={pickedRef} onChange={(e) => { setError(''); setPickedRef(e.target.value); }} className="mt-2.5 h-11" autoFocus
+              placeholder={`${picked.name} reference number (required)`} aria-label={`${picked.name} reference number`} />
+          )}
           <div className="mt-2.5 space-y-2">
             {!quick && lines.map((l, i) => {
               const pt = typeOf(l.typeId);
@@ -694,10 +703,10 @@ function CheckoutModal({ cart, customer, card, subtotal, catalog, fmt, onClose, 
       <Modal open={settings} onClose={closeSettings} title="Checkout settings" footer={<Button onClick={closeSettings}>Done</Button>}>
         <div className="flex items-start justify-between gap-4 text-sm">
           <div>
-            <p className="font-semibold text-slate-900">Tap Cash / Card to complete payment</p>
-            <p className="mt-1 text-slate-500">One tap pays the full amount and saves the sale, without clicking Complete sale.</p>
+            <p className="font-semibold text-slate-900">Select Cash / Card, then Pay</p>
+            <p className="mt-1 text-slate-500">Pay takes the full amount and saves the sale. No amounts to type.</p>
           </div>
-          <Switch label="Tap Cash / Card to complete payment" checked={oneTap} onChange={(on) => { setOneTap(on); setSplit(false); setError(''); }} />
+          <Switch label="Select Cash / Card, then Pay" checked={oneTap} onChange={(on) => { setOneTap(on); setSplit(false); setError(''); }} />
         </div>
         <p className="mt-4 text-xs text-slate-500">This setting is saved on this device only.</p>
       </Modal>

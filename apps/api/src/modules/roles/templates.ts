@@ -10,7 +10,7 @@ export const ROLE_TEMPLATES: { name: string; description: string; permissions: s
   {
     name: 'Administrator',
     description: 'Full access to company administration.',
-    permissions: [...allCore, 'pos.module.view', 'pos.sales.view', 'pos.sales.discount', 'pos.reports.view', 'pos.cashbook.manage', 'loyalty.module.view', 'loyalty.stamps.manage', 'inventory.module.view', 'accounting.module.view'],
+    permissions: [...allCore, 'pos.module.view', 'pos.sales.view', 'pos.sales.discount', 'pos.sales.cancel', 'pos.reports.view', 'pos.cashbook.manage', 'loyalty.module.view', 'loyalty.stamps.manage', 'inventory.module.view', 'accounting.module.view'],
   },
   {
     name: 'Manager',

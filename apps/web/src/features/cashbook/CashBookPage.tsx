@@ -14,7 +14,7 @@ import { api, ApiError } from '../../lib/api';
 import { useTenantMe } from '../../lib/auth';
 
 type Kind = 'sale' | 'add' | 'reduce';
-interface Line { id: string; kind: Kind; time: string; title: string; detail: string; by: string | null; amount: number; balance: number }
+interface Line { id: string; kind: Kind; time: string; title: string; detail: string; by: string | null; amount: number; balance: number; isExpense?: boolean }
 interface Book {
   date: string; today: string; branchId: string; branchName: string;
   opening: { amount: number; set: boolean; by: string | null; at: string | null };
@@ -186,6 +186,7 @@ export function CashBookPage() {
                         <div className="flex items-center gap-2">
                           <KindBadge kind={l.kind} />
                           <span className="font-medium text-slate-900">{l.title}</span>
+                          {l.isExpense === false && <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">Not an expense</span>}
                         </div>
                       </td>
                       <td className="px-4 py-3 text-slate-600">{l.detail}</td>
@@ -255,9 +256,10 @@ function EntryModal({ type, book, onClose, onSaved }: { type: 'add' | 'reduce'; 
   const [paidTo, setPaidTo] = useState('');
   const [reason, setReason] = useState('');
   const [amount, setAmount] = useState('');
+  const [isExpense, setIsExpense] = useState(true);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const save = useMutation({
-    mutationFn: () => api.post<Book>('/api/pos/cashbook/entries', { date: book.date, branchId: book.branchId, type, paidTo, reason, amount: Number(amount) }),
+    mutationFn: () => api.post<Book>('/api/pos/cashbook/entries', { date: book.date, branchId: book.branchId, type, paidTo, reason, amount: Number(amount), isExpense }),
     onSuccess: (data) => { toast.success(type === 'add' ? 'Cash added' : 'Cash reduced'); onSaved(data); },
     onError: (e) => {
       if (e instanceof ApiError && Object.keys(e.fields ?? {}).length) setErrors(e.fields as Record<string, string>);
@@ -297,6 +299,23 @@ function EntryModal({ type, book, onClose, onSaved }: { type: 'add' | 'reduce'; 
         <Field label="Amount" required error={errors.amount}>
           <Input type="number" inputMode="decimal" step="0.01" min="0" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" invalid={!!errors.amount} />
         </Field>
+        {!add && (
+          <fieldset>
+            <legend className="mb-2 text-sm font-medium text-slate-700">Is this an expense?</legend>
+            <div className="space-y-2">
+              {([[true, 'Yes, an expense', 'Supplies, repairs, rent, salaries. It comes off the net profit.'],
+                [false, 'Not an expense', 'Bank deposit, or cash taken by the owner. The net profit stays the same.']] as const).map(([value, label, hint]) => (
+                <label key={label} className={clsx('flex cursor-pointer items-start gap-3 rounded-lg border px-3 py-2.5', isExpense === value ? 'border-brand-600 bg-brand-50' : 'border-slate-300 hover:bg-slate-50')}>
+                  <input type="radio" name="isExpense" checked={isExpense === value} onChange={() => setIsExpense(value)} className="mt-0.5 h-4 w-4" />
+                  <span>
+                    <span className="block text-sm font-medium text-slate-900">{label}</span>
+                    <span className="block text-xs text-slate-600">{hint}</span>
+                  </span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+        )}
       </form>
     </Modal>
   );

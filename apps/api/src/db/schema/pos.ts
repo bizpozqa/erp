@@ -3,7 +3,7 @@
  * and payment type are copied onto the sale so receipts never change when masters change.
  */
 import { sql } from 'drizzle-orm';
-import { date, foreignKey, index, integer, jsonb, numeric, pgTable, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { boolean, date, foreignKey, index, integer, jsonb, numeric, pgTable, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import type { LoyaltyReward } from '@biz/shared';
 import { createdAt, id } from './common';
 import { branches, catalogItems, paymentTypes, tenants, users } from './tenant';
@@ -74,7 +74,12 @@ export const posSales = pgTable('pos_sales', {
   tipStaffName: text('tip_staff_name'),
   amountReceived: numeric('amount_received', { precision: 14, scale: 2 }),
   changeDue: numeric('change_due', { precision: 14, scale: 2 }),
+  /** 'completed' | 'canceled'. Every report, shift and cash book counts completed sales only. */
   status: text('status').notNull().default('completed'),
+  canceledAt: timestamp('canceled_at', { withTimezone: true }),
+  canceledBy: uuid('canceled_by'),
+  canceledByName: text('canceled_by_name'),
+  cancelReason: text('cancel_reason'),
   /** The cashier's shift and the business day the sale counts for (null for sales made before shifts). */
   shiftId: uuid('shift_id'),
   businessDate: date('business_date'),
@@ -94,6 +99,7 @@ export const posSales = pgTable('pos_sales', {
   foreignKey({ columns: [t.tenantId, t.tipStaffUserId], foreignColumns: [users.tenantId, users.id], name: 'pos_sales_tip_staff_fk' }),
   foreignKey({ columns: [t.tenantId, t.shiftId], foreignColumns: [posShifts.tenantId, posShifts.id], name: 'pos_sales_shift_fk' }),
   index('pos_sales_shift_idx').on(t.shiftId),
+  index('pos_sales_canceled_idx').on(t.tenantId, t.canceledAt).where(sql`${t.canceledAt} is not null`),
   foreignKey({ columns: [t.tenantId, t.customerId], foreignColumns: [customers.tenantId, customers.id], name: 'pos_sales_customer_fk' }),
   index('pos_sales_customer_idx').on(t.tenantId, t.customerId),
 ]);
@@ -173,6 +179,8 @@ export const cashBookEntries = pgTable('cash_book_entries', {
   paidTo: text('paid_to').notNull(),
   reason: text('reason').notNull(),
   amount: numeric('amount', { precision: 14, scale: 2 }).notNull(),
+  /** For 'reduce': a business expense that comes off the net profit (false = bank deposit, owner's cash…). */
+  isExpense: boolean('is_expense').notNull().default(true),
   createdBy: uuid('created_by'),
   createdByName: text('created_by_name'),
   createdAt: createdAt(),

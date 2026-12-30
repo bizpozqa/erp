@@ -384,6 +384,10 @@ export const posSaleSchema = z.object({
     .max(10),
   notes: optionalText(500),
 });
+export const posCancelSchema = z.object({
+  reason: z.string().trim().max(300, 'Max 300 characters').nullish().transform((v) => v || null),
+});
+
 export type PosSaleInput = z.input<typeof posSaleSchema>;
 
 // ---- Loyalty Stamps --------------------------------------------------------------------------

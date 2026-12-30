@@ -17,7 +17,7 @@ import { parse } from '../../core/validate';
 import { requirePermission, userCtx } from '../../plugins/guards';
 import { invoiceNo } from './pos.routes';
 
-const { posSales, posSaleItems, posSalePayments, posShifts, paymentTypes, branches, tenants, catalogItems, categories } = schema;
+const { posSales, posSaleItems, posSalePayments, posShifts, cashBookEntries, paymentTypes, branches, tenants, catalogItems, categories } = schema;
 
 const cents = (n: number) => Math.round(n * 100) / 100;
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a date like 2026-12-14');
@@ -352,6 +352,97 @@ export async function analysisReport(a: TenantUserContext, input: unknown) {
   });
 }
 
+/**
+ * Business Day report: the net profit of each business day.
+ *   net profit = sales after discount, without tips - staff commission - expenses
+ * Expenses are the Cash Book "Reduce" entries marked as an expense. Tips and other cash taken
+ * out (a bank deposit) are listed with the day but do not change its profit. A day with an
+ * expense and no sales is listed too.
+ */
+export async function businessDayReport(a: TenantUserContext, input: unknown) {
+  const q = parse(query, input);
+  return withTenant(a.tenantId, async (tx) => {
+    const [{ today }] = await tx.select({ today: sql<string>`(now() at time zone ${tenants.timezone})::date::text` })
+      .from(tenants).where(eq(tenants.id, a.tenantId));
+    const from = q.from ?? q.to ?? today;
+    const to = q.to ?? q.from ?? today;
+    if (from > to) throw badRequest('The start date is after the end date.');
+    const allowed = a.allBranches ? null : a.branches.map((b) => b.id);
+    if (q.branchId && allowed && !allowed.includes(q.branchId)) throw badRequest('You do not have access to that branch.');
+    const branchIds = q.branchId ? [q.branchId] : allowed;
+    const saleFilter = and(
+      eq(posSales.tenantId, a.tenantId), eq(posSales.status, 'completed'), between(posSales.businessDate, from, to),
+      branchIds ? (branchIds.length ? inArray(posSales.branchId, branchIds) : sql`false`) : undefined,
+    );
+
+    const sales = await tx
+      .select({
+        date: posSales.businessDate, bills: sql<number>`count(*)::int`,
+        sales: sql<string>`sum(${posSales.subtotal} - ${posSales.discountAmount})`, tips: sql<string>`sum(${posSales.tipAmount})`,
+      })
+      .from(posSales).where(saleFilter).groupBy(posSales.businessDate);
+    const commission = await tx
+      .select({
+        date: posSales.businessDate, userId: posSaleItems.staffUserId, name: sql<string>`coalesce(max(${posSaleItems.staffName}), 'Staff')`,
+        services: sql<string>`sum(${posSaleItems.quantity})`,
+        value: sql<string>`sum(coalesce(${posSaleItems.netAmount}, ${posSaleItems.lineTotal} - ${posSaleItems.discountAmount}))`,
+        commission: sql<string>`sum(${posSaleItems.commissionAmount})`,
+      })
+      .from(posSaleItems).innerJoin(posSales, eq(posSales.id, posSaleItems.saleId))
+      .where(and(saleFilter, sql`${posSaleItems.commissionAmount} > 0`))
+      .groupBy(posSales.businessDate, posSaleItems.staffUserId);
+    const entries = await tx
+      .select({ id: cashBookEntries.id, date: cashBookEntries.businessDate, paidTo: cashBookEntries.paidTo, reason: cashBookEntries.reason, amount: cashBookEntries.amount, isExpense: cashBookEntries.isExpense })
+      .from(cashBookEntries)
+      .where(and(
+        eq(cashBookEntries.tenantId, a.tenantId), eq(cashBookEntries.type, 'reduce'), between(cashBookEntries.businessDate, from, to),
+        branchIds ? (branchIds.length ? inArray(cashBookEntries.branchId, branchIds) : sql`false`) : undefined,
+      ))
+      .orderBy(asc(cashBookEntries.createdAt));
+
+    type Entry = { id: string; paidTo: string; reason: string; amount: number };
+    type Day = {
+      date: string; bills: number; sales: number; tips: number; commission: number; expenses: number; netProfit: number;
+      staff: { name: string; services: number; value: number; commission: number }[]; expenseList: Entry[]; notExpenses: Entry[];
+    };
+    const byDate = new Map<string, Day>();
+    const dayOf = (date: string) => {
+      const d = byDate.get(date) ?? { date, bills: 0, sales: 0, tips: 0, commission: 0, expenses: 0, netProfit: 0, staff: [], expenseList: [], notExpenses: [] };
+      byDate.set(date, d);
+      return d;
+    };
+    for (const s of sales) Object.assign(dayOf(s.date!), { bills: s.bills, sales: Number(s.sales), tips: Number(s.tips) });
+    for (const c of commission) {
+      const d = dayOf(c.date!);
+      d.commission += Number(c.commission);
+      d.staff.push({ name: c.name, services: Number(c.services), value: cents(Number(c.value)), commission: cents(Number(c.commission)) });
+    }
+    for (const { date, isExpense, ...e } of entries) {
+      const row = { ...e, amount: Number(e.amount) };
+      if (isExpense) {
+        const d = dayOf(date);
+        d.expenses += row.amount;
+        d.expenseList.push(row);
+      } else {
+        dayOf(date).notExpenses.push(row);
+      }
+    }
+    const figures = (m: { bills: number; sales: number; tips: number; commission: number; expenses: number }) => ({
+      bills: m.bills, sales: cents(m.sales), tips: cents(m.tips), commission: cents(m.commission), expenses: cents(m.expenses),
+      netProfit: cents(m.sales - m.commission - m.expenses),
+    });
+    // A day with only a bank deposit has nothing to report.
+    const days = [...byDate.values()].filter((d) => d.bills || d.expenses).sort((x, y) => y.date.localeCompare(x.date));
+    const total = { bills: 0, sales: 0, tips: 0, commission: 0, expenses: 0 };
+    for (const d of days) for (const k of ['bills', 'sales', 'tips', 'commission', 'expenses'] as const) total[k] += d[k];
+    return {
+      from, to, today, branchId: q.branchId ?? null,
+      totals: figures(total),
+      days: days.map((d) => ({ ...d, ...figures(d), staff: d.staff.sort((x, y) => y.commission - x.commission) })),
+    };
+  });
+}
+
 const shiftQuery = z.object({
   status: z.enum(['open', 'closed']).default('open'),
   from: day.optional(), to: day.optional(), branchId: z.uuid().optional(), userId: z.uuid().optional(),
@@ -422,9 +513,49 @@ export async function shiftReport(a: TenantUserContext, input: unknown) {
   });
 }
 
+/**
+ * Canceled invoices, by the day they were canceled (branch time), newest first. They are not part
+ * of any other report.
+ */
+export async function canceledReport(a: TenantUserContext, input: unknown) {
+  const q = parse(query, input);
+  return withTenant(a.tenantId, async (tx) => {
+    const [{ today }] = await tx.select({ today: sql<string>`(now() at time zone ${tenants.timezone})::date::text` })
+      .from(tenants).where(eq(tenants.id, a.tenantId));
+    const from = q.from ?? q.to ?? today;
+    const to = q.to ?? q.from ?? today;
+    if (from > to) throw badRequest('The start date is after the end date.');
+    const allowed = a.allBranches ? null : a.branches.map((b) => b.id);
+    if (q.branchId && allowed && !allowed.includes(q.branchId)) throw badRequest('You do not have access to that branch.');
+    const branchIds = q.branchId ? [q.branchId] : allowed;
+    const canceledLocal = sql`(${posSales.canceledAt} at time zone coalesce(${branches.timezone}, ${tenants.timezone}, 'UTC'))`;
+
+    const rows = await tx
+      .select({
+        id: posSales.id, number: posSales.number, businessDate: posSales.businessDate, branchName: branches.name, cashierName: posSales.cashierName,
+        customerName: posSales.customerName, paidBy: posSales.paymentTypeName, total: posSales.total,
+        canceledAt: sql<string>`to_char(${canceledLocal}, 'YYYY-MM-DD HH12:MI AM')`,
+        canceledBy: posSales.canceledByName, reason: posSales.cancelReason,
+      })
+      .from(posSales)
+      .innerJoin(branches, eq(branches.id, posSales.branchId))
+      .innerJoin(tenants, eq(tenants.id, posSales.tenantId))
+      .where(and(
+        eq(posSales.tenantId, a.tenantId), eq(posSales.status, 'canceled'),
+        sql`${canceledLocal}::date between ${from}::date and ${to}::date`,
+        branchIds ? (branchIds.length ? inArray(posSales.branchId, branchIds) : sql`false`) : undefined,
+      ))
+      .orderBy(desc(posSales.canceledAt));
+    const invoices = rows.map(({ number, ...r }) => ({ ...r, invoiceNo: invoiceNo(number), total: Number(r.total) }));
+    return { from, to, today, branchId: q.branchId ?? null, totals: { invoices: invoices.length, value: cents(invoices.reduce((n, x) => n + x.total, 0)) }, invoices };
+  });
+}
+
 export default async function reportRoutes(app: FastifyInstance) {
+  app.get('/canceled', { preHandler: [requirePermission(POS.reports)] }, async (req) => canceledReport(userCtx(req), req.query));
   app.get('/shifts', { preHandler: [requirePermission(POS.reports)] }, async (req) => shiftReport(userCtx(req), req.query));
   app.get('/sales', { preHandler: [requirePermission(POS.reports)] }, async (req) => salesReport(userCtx(req), req.query));
   app.get('/commission', { preHandler: [requirePermission(POS.reports)] }, async (req) => commissionReport(userCtx(req), req.query));
   app.get('/analysis', { preHandler: [requirePermission(POS.reports)] }, async (req) => analysisReport(userCtx(req), req.query));
+  app.get('/business-day', { preHandler: [requirePermission(POS.reports)] }, async (req) => businessDayReport(userCtx(req), req.query));
 }

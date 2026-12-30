@@ -1,4 +1,4 @@
-/** The till's "Tap Cash / Card to complete payment" setting, kept on this device. Off until switched on. */
+/** The till's "Select Cash / Card, then Pay" setting, kept on this device. Off until switched on. */
 import { useState } from 'react';
 
 const KEY = 'pos.oneTapPay';

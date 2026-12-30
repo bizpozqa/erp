@@ -4,18 +4,20 @@
  * so switching tabs keeps the filters.
  */
 import { currentLocale } from '../../lib/i18n';
-import { useQuery } from '@tanstack/react-query';
+import { POS } from '@biz/shared';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { Download, Eye, Printer } from 'lucide-react';
+import { Ban, CalendarDays, Download, Eye, Printer } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { NavLink, useSearchParams } from 'react-router-dom';
-import { Button, Card, EmptyState, ErrorState, Modal, PageHeader, Spinner } from '../../components/ui';
+import { Alert, Button, Card, EmptyState, ErrorState, Field, Modal, PageHeader, Spinner, Textarea, toast } from '../../components/ui';
 import { api } from '../../lib/api';
-import { useTenantMe } from '../../lib/auth';
+import { useAuth, useTenantMe } from '../../lib/auth';
 import { exportRows, type SheetColumn } from '../../lib/excel';
 import { printReceipt } from '../../lib/receipt';
+import { BusinessDayTab, dmy, type BusinessDayReport } from './BusinessDayTab';
 
-type Tab = 'sales' | 'staff' | 'analysis' | 'commission' | 'shifts' | 'daily';
+type Tab = 'sales' | 'staff' | 'analysis' | 'commission' | 'shifts' | 'daily' | 'business-day' | 'canceled';
 type Money = { bills: number; gross: number; discount: number; net: number; tips: number; collected: number; payments: Record<string, number> };
 interface Report {
   from: string; to: string; today: string; branchId: string | null;
@@ -52,13 +54,20 @@ interface CommissionReport {
   totals: CommissionSum; staff: (CommissionSum & { id: string; name: string })[]; rows: CommissionRow[];
 }
 
+interface CanceledReport {
+  totals: { invoices: number; value: number };
+  invoices: { id: string; invoiceNo: string; businessDate: string | null; branchName: string; cashierName: string; customerName: string | null; paidBy: string; total: number; canceledAt: string; canceledBy: string | null; reason: string | null }[];
+}
+
 const TABS: { key: Tab; label: string; hint: string }[] = [
   { key: 'sales', label: 'Sales Report', hint: 'Every bill by business day. A day runs from Day Open to Close, even past midnight.' },
   { key: 'staff', label: 'Staff wise Sales Report', hint: 'Services and packages per staff member, the commission they earned and tips they received.' },
   { key: 'analysis', label: 'Sales Analysis', hint: 'Trends and what sells: by day, type, category, item, payment and hour.' },
   { key: 'commission', label: 'Staff Commission Report', hint: 'Every service a staff member did, after discount, with the commission they earned.' },
   { key: 'shifts', label: 'Shift Report', hint: 'Cashier shifts from Day Open to Close: what each one billed and the commission earned in it.' },
-  { key: 'daily', label: 'Daily Report', hint: 'One row per business day: what was sold, how it was paid, and the net income after tips.' },
+  { key: 'daily', label: 'Daily Report', hint: 'One row per business day: what was sold and how it was paid.' },
+  { key: 'business-day', label: 'Business Day', hint: 'What is left each day after staff commission and expenses.' },
+  { key: 'canceled', label: 'Canceled Invoices', hint: 'Invoices that were canceled, by the day of cancellation. They do not count in any other report.' },
 ];
 
 // ---- dates ------------------------------------------------------------------------------------
@@ -77,6 +86,21 @@ export const shift = (d: string, days: number) => {
   return x.toISOString().slice(0, 10);
 };
 const fmtDay = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString(currentLocale(), { weekday: 'short', day: 'numeric', month: 'short' });
+/**
+ * Date picker that always reads DD/MM/YYYY. The browser's own date box follows the computer's
+ * regional format, so it sits invisible on top and only opens the calendar.
+ */
+function DateBox({ value, onChange, ...rest }: { id?: string; value: string; min?: string; max?: string; onChange: (v: string) => void }) {
+  return (
+    <span className="relative inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm tabular-nums text-slate-700 focus-within:border-blue-500 focus-within:ring-2 focus-within:ring-blue-100">
+      <span dir="ltr" translate="no">{dmy(value)}</span>
+      <CalendarDays className="h-4 w-4 text-slate-500" aria-hidden />
+      <input {...rest} type="date" value={value} onChange={(e) => e.target.value && onChange(e.target.value)}
+        onClick={(e) => { try { e.currentTarget.showPicker(); } catch { /* the browser opens its own */ } }}
+        className="absolute inset-0 h-full w-full cursor-pointer opacity-0" />
+    </span>
+  );
+}
 
 /** Daily = today, Weekly = this week from Sunday, Monthly = this month. Custom = the From/To dates. */
 function presets(today: string) {
@@ -106,12 +130,19 @@ export function ReportsPage({ tab }: { tab: Tab }) {
   const staffId = params.get('staff') || '';
   const isCommission = tab === 'commission';
   const isShifts = tab === 'shifts';
+  const isBusinessDay = tab === 'business-day';
+  const isCanceled = tab === 'canceled';
   const shiftView = params.get('view') === 'closed' ? 'closed' : 'open';
   const cashierId = params.get('cashier') || '';
   const q = useQuery({
     queryKey: ['reports', 'sales', from, to, branchId],
     queryFn: () => api.get<Report>('/api/pos/reports/sales', { from, to, branchId }),
-    enabled: !isCommission && !isShifts,
+    enabled: !isCommission && !isShifts && !isBusinessDay && !isCanceled,
+  });
+  const bq = useQuery({
+    queryKey: ['reports', 'business-day', from, to, branchId],
+    queryFn: () => api.get<BusinessDayReport>('/api/pos/reports/business-day', { from, to, branchId }),
+    enabled: isBusinessDay,
   });
   const sq = useQuery({
     queryKey: ['reports', 'shifts', shiftView, from, to, branchId, cashierId],
@@ -123,6 +154,11 @@ export function ReportsPage({ tab }: { tab: Tab }) {
     queryKey: ['reports', 'commission', from, to, branchId, staffId],
     queryFn: () => api.get<CommissionReport>('/api/pos/reports/commission', { from, to, branchId, staffId }),
     enabled: isCommission,
+  });
+  const xq = useQuery({
+    queryKey: ['reports', 'canceled', from, to, branchId],
+    queryFn: () => api.get<CanceledReport>('/api/pos/reports/canceled', { from, to, branchId }),
+    enabled: isCanceled,
   });
   const [invoiceId, setInvoiceId] = useState<string | null>(null);
   const money = (v: number) => new Intl.NumberFormat(undefined, { style: 'currency', currency: me.tenant.currency }).format(v);
@@ -150,6 +186,24 @@ export function ReportsPage({ tab }: { tab: Tab }) {
       ], cq.data.rows.map((x) => ({ ...x, rate: rateText(x, money) })), `staff-commission-${from}${to !== from ? `-to-${to}` : ''}.xlsx`);
       return;
     }
+    if (isBusinessDay) {
+      if (!bq.data) return;
+      const rows = bq.data.days.map((d) => ({ ...d, date: dmy(d.date) }));
+      await exportRows([
+        { key: 'date', title: 'Date', width: 14 }, { key: 'bills', title: 'Bills' }, { key: 'sales', title: 'Sales' }, { key: 'commission', title: 'Staff commission', width: 18 },
+        { key: 'expenses', title: 'Expenses' }, { key: 'netProfit', title: 'Net profit' },
+      ], rows.length > 1 ? [...rows, { ...bq.data.totals, date: 'Total' }] : rows, `business-day-${from}${to !== from ? `-to-${to}` : ''}.xlsx`);
+      return;
+    }
+    if (isCanceled) {
+      if (!xq.data) return;
+      await exportRows([
+        { key: 'invoiceNo', title: 'Invoice', width: 14 }, { key: 'businessDate', title: 'Business day', width: 12 }, { key: 'canceledAt', title: 'Canceled on', width: 20 },
+        { key: 'canceledBy', title: 'Canceled by', width: 20 }, { key: 'reason', title: 'Reason', width: 30 }, { key: 'branchName', title: 'Branch', width: 18 },
+        { key: 'cashierName', title: 'Cashier', width: 20 }, { key: 'customerName', title: 'Customer', width: 20 }, { key: 'paidBy', title: 'Paid by', width: 16 }, { key: 'total', title: 'Total' },
+      ], xq.data.invoices, `canceled-invoices-${from}${to !== from ? `-to-${to}` : ''}.xlsx`);
+      return;
+    }
     if (!r) return;
     const name = `${tab}-report-${from}${to !== from ? `-to-${to}` : ''}.xlsx`;
     const payCols: SheetColumn[] = r.paymentTypes.map((p) => ({ key: `pay_${p.id}`, title: p.name, width: 14 }));
@@ -160,12 +214,11 @@ export function ReportsPage({ tab }: { tab: Tab }) {
         { key: 'bills', title: 'Bills' }, { key: 'amount', title: 'Sales' }, { key: 'commission', title: 'Commission' }, { key: 'tips', title: 'Tips' },
       ], r.staff, name);
     } else if (tab === 'daily') {
-      const rows = [...r.days].reverse().map((d) => withPay({ ...dailyRow(d), date: d.date }));
+      const rows = [...r.days].reverse().map((d) => withPay({ ...dailyRow(d), date: dmy(d.date) }));
       if (r.days.length > 1) rows.push(withPay({ ...dailyRow({ ...r.totals, services: sum(r.days, 'services'), packages: sum(r.days, 'packages') }), date: 'Total' }));
       await exportRows([
         { key: 'date', title: 'Date', width: 14 }, { key: 'services', title: 'Service Count' }, { key: 'packages', title: 'Package' }, { key: 'bills', title: 'Bill Count' },
-        { key: 'sales', title: 'Sales' }, { key: 'discount', title: 'Discount' }, { key: 'netSales', title: 'Net sales' }, ...payCols,
-        { key: 'tips', title: 'Tips' }, { key: 'netIncome', title: 'Net Income' },
+        { key: 'sales', title: 'Sales' }, ...payCols,
       ], rows, name);
     } else if (tab === 'analysis') {
       await exportRows([
@@ -184,7 +237,7 @@ export function ReportsPage({ tab }: { tab: Tab }) {
       <PageHeader
         title={info.label}
         description={info.hint}
-        actions={<Button variant="secondary" icon={<Download className="h-4 w-4" />} onClick={exportSheet} disabled={isShifts ? !sq.data?.shifts.length : isCommission ? !cq.data?.rows.length : !r || !r.totals.bills}>Export Excel</Button>}
+        actions={<Button variant="secondary" icon={<Download className="h-4 w-4" />} onClick={exportSheet} disabled={isCanceled ? !xq.data?.invoices.length : isShifts ? !sq.data?.shifts.length : isCommission ? !cq.data?.rows.length : isBusinessDay ? !bq.data?.days.length : !r || !r.totals.bills}>Export Excel</Button>}
       />
       <nav className="mb-4 flex gap-1 overflow-x-auto border-b border-slate-200">
         {TABS.map((t) => (
@@ -224,12 +277,10 @@ export function ReportsPage({ tab }: { tab: Tab }) {
           </button>
         </div>
         <label className="flex items-center gap-2 text-sm text-slate-600">From
-          <input id="report-from" type="date" value={from} max={today} onChange={(e) => e.target.value && set({ from: e.target.value, to: e.target.value > to ? e.target.value : to })}
-            className="rounded-lg border border-slate-300 px-2 py-1.5 text-sm" />
+          <DateBox id="report-from" value={from} max={today} onChange={(v) => set({ from: v, to: v > to ? v : to })} />
         </label>
         <label className="flex items-center gap-2 text-sm text-slate-600">To
-          <input type="date" value={to} min={from} onChange={(e) => e.target.value && set({ to: e.target.value })}
-            className="rounded-lg border border-slate-300 px-2 py-1.5 text-sm" />
+          <DateBox value={to} min={from} onChange={(v) => set({ to: v })} />
         </label>
         </>)}
         {isShifts && shiftView === 'open' && <span className="text-sm text-slate-500">Shifts that are open right now. Updates every 30 seconds.</span>}
@@ -263,14 +314,17 @@ export function ReportsPage({ tab }: { tab: Tab }) {
         sq.isLoading ? <Spinner /> : sq.isError ? <ErrorState error={sq.error} onRetry={() => sq.refetch()} /> : sq.data && <ShiftsTab r={sq.data} money={money} />
       ) : isCommission ? (
         cq.isLoading ? <Spinner /> : cq.isError ? <ErrorState error={cq.error} onRetry={() => cq.refetch()} /> : cq.data && <CommissionTab r={cq.data} money={money} onInvoice={setInvoiceId} />
+      ) : isBusinessDay ? (
+        bq.isLoading ? <Spinner /> : bq.isError ? <ErrorState error={bq.error} onRetry={() => bq.refetch()} /> : bq.data && <BusinessDayTab r={bq.data} currency={me.tenant.currency} />
+      ) : isCanceled ? (
+        xq.isLoading ? <Spinner /> : xq.isError ? <ErrorState error={xq.error} onRetry={() => xq.refetch()} /> : xq.data && <CanceledTab r={xq.data} money={money} onInvoice={setInvoiceId} />
       ) : q.isLoading ? <Spinner /> : q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} /> : r && (
         <>
           {tab === 'daily' ? (
-          <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-5">
-            <Kpi label="Net sales" value={money(dailyRow({ ...r.totals, services: 0, packages: 0 }).netSales)} hint={`${r.totals.bills} bill${r.totals.bills === 1 ? '' : 's'}`} />
-            <Kpi label="Discount" value={money(r.totals.discount)} hint="given at checkout" />
-            <Kpi label="Tips" value={money(r.totals.tips)} hint="paid on top, for staff" />
-            <Kpi label="Net Income" value={money(r.totals.net)} hint="net sales − tips" />
+          <div className="mb-4 grid grid-cols-2 gap-3 lg:flex lg:[&>*]:flex-1">
+            <Kpi label="Sales" value={money(dailyRow({ ...r.totals, services: 0, packages: 0 }).sales)} hint={`${r.totals.bills} bill${r.totals.bills === 1 ? '' : 's'}, after discount`} />
+            {/* One box per payment type; together they add up to Sales. */}
+            {r.paymentTypes.map((p) => <Kpi key={p.id} label={p.name} value={money(r.totals.payments[p.id] ?? 0)} hint="received" />)}
             <Kpi label="Services" value={String(sum(r.days, 'services'))} hint={`${sum(r.days, 'packages')} package${sum(r.days, 'packages') === 1 ? '' : 's'}`} />
           </div>
           ) : (
@@ -286,7 +340,7 @@ export function ReportsPage({ tab }: { tab: Tab }) {
           ) : tab === 'sales' ? <SalesTab r={r} money={money} onInvoice={setInvoiceId} /> : tab === 'staff' ? <StaffTab r={r} money={money} /> : tab === 'daily' ? <DailyTab r={r} money={money} /> : <AnalysisTab r={r} money={money} />}
         </>
       )}
-      <InvoiceModal id={invoiceId} money={money} onClose={() => setInvoiceId(null)} />
+      <InvoiceModal key={invoiceId ?? ''} id={invoiceId} money={money} onClose={() => setInvoiceId(null)} />
     </div>
   );
 }
@@ -303,11 +357,11 @@ function Kpi({ label, value, hint }: { label: string; value: string; hint: strin
 
 // ---- tables -----------------------------------------------------------------------------------
 
-const th = 'whitespace-nowrap border-b border-slate-200 bg-slate-50 px-2.5 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-slate-600';
-const td = 'whitespace-nowrap border-b border-slate-100 px-2.5 py-2.5 tabular-nums';
-const num = 'text-right';
+export const th = 'whitespace-nowrap border-b border-slate-200 bg-slate-50 px-2.5 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-slate-600';
+export const td = 'whitespace-nowrap border-b border-slate-100 px-2.5 py-2.5 tabular-nums';
+export const num = 'text-right';
 
-function Table({ head, children, foot }: { head: ReactNode; children: ReactNode; foot?: ReactNode }) {
+export function Table({ head, children, foot }: { head: ReactNode; children: ReactNode; foot?: ReactNode }) {
   return (
     <div className="overflow-x-auto">
       <table className="w-full border-separate border-spacing-0 text-sm">
@@ -322,18 +376,17 @@ function Table({ head, children, foot }: { head: ReactNode; children: ReactNode;
 type TabProps = { r: Report; money: (v: number) => string };
 
 /**
- * Daily Report figures. Tips are paid on top of the bill, so here Sales and Net sales include them
- * (Net sales = what was paid in Cash, Card, Fawran…) and Net Income = Net sales − Tips.
+ * Daily Report figures. Sales is after discount and includes tips, which are paid on top of the bill
+ * (Sales = what was paid in Cash, Card, Fawran…).
  */
 type DayIn = Money & { services: number; packages: number };
 const round2 = (n: number) => Math.round(n * 100) / 100;
 function dailyRow(m: DayIn) {
-  return { ...m, sales: round2(m.gross + m.tips), netSales: round2(m.net + m.tips), netIncome: m.net };
+  return { ...m, sales: round2(m.net + m.tips) };
 }
 const sum = (days: Report['days'], k: 'services' | 'packages') => days.reduce((n, d) => n + d[k], 0);
 
 function DailyTab({ r, money }: TabProps) {
-  const inc = 'bg-emerald-50 text-emerald-700';
   const row = (label: ReactNode, m: DayIn) => {
     const d = dailyRow(m);
     return (
@@ -342,28 +395,23 @@ function DailyTab({ r, money }: TabProps) {
         <td className={clsx(td, num)}>{d.services}</td>
         <td className={clsx(td, num)}>{d.packages}</td>
         <td className={clsx(td, num)}>{d.bills}</td>
-        <td className={clsx(td, num)}>{money(d.sales)}</td>
-        <td className={clsx(td, num)}>{money(d.discount)}</td>
-        <td className={clsx(td, num, 'font-semibold')}>{money(d.netSales)}</td>
+        <td className={clsx(td, num, 'font-semibold')}>{money(d.sales)}</td>
         {r.paymentTypes.map((p) => <td key={p.id} className={clsx(td, num)}>{money(d.payments[p.id] ?? 0)}</td>)}
-        <td className={clsx(td, num)}>{money(d.tips)}</td>
-        <td className={clsx(td, num, 'font-semibold', inc)}>{money(d.netIncome)}</td>
       </>
     );
   };
   return (
     <Card title="By business day" padded={false}>
-      <p className="px-4 pt-3 text-xs text-slate-500 sm:px-5">A business day runs from Day Open to Close, even past midnight. Net Income = Net sales − Tips.</p>
+      <p className="px-4 pt-3 text-xs text-slate-500 sm:px-5">A business day runs from Day Open to Close, even past midnight. Sales are after discount and include tips.</p>
       <Table
         head={<>
           <th className={th}>Date</th><th className={clsx(th, num)}>Service Count</th><th className={clsx(th, num)}>Package</th><th className={clsx(th, num)}>Bill Count</th>
-          <th className={clsx(th, num)}>Sales</th><th className={clsx(th, num)}>Discount</th><th className={clsx(th, num)}>Net sales</th>
+          <th className={clsx(th, num)}>Sales</th>
           {r.paymentTypes.map((p) => <th key={p.id} className={clsx(th, num)}>{p.name}</th>)}
-          <th className={clsx(th, num)}>Tips</th><th className={clsx(th, num, 'text-emerald-700')}>Net Income</th>
         </>}
         foot={r.days.length > 1 ? <tr>{row('Total', { ...r.totals, services: sum(r.days, 'services'), packages: sum(r.days, 'packages') })}</tr> : undefined}
       >
-        {[...r.days].reverse().map((d) => <tr key={d.date}>{row(fmtDay(d.date), d)}</tr>)}
+        {[...r.days].reverse().map((d) => <tr key={d.date}>{row(dmy(d.date), d)}</tr>)}
       </Table>
     </Card>
   );
@@ -605,6 +653,7 @@ function CommissionTab({ r, money, onInvoice }: { r: CommissionReport; money: (v
 }
 
 interface Invoice {
+  status: string; canceledAt: string | null; canceledByName: string | null; cancelReason: string | null;
   id: string; invoiceNo: string; branchName: string; branchAddress: string | null; branchPhone: string | null; cashierName: string; createdAt: string; businessDate: string | null;
   customerName: string | null; customerMobile: string | null;
   subtotal: string; discountAmount: string; tipAmount: string; tipStaffName: string | null; total: string; changeDue: string | null;
@@ -618,8 +667,42 @@ function InvoiceModal({ id, money, onClose }: { id: string | null; money: (v: nu
   const s = q.data;
   const me = useTenantMe();
   const m = (v: string | number | null) => money(Number(v ?? 0));
+  const { can } = useAuth();
+  const qc = useQueryClient();
+  const [asking, setAsking] = useState(false);
+  const [reason, setReason] = useState('');
+  const cancel = useMutation({
+    mutationFn: () => api.post<Invoice>(`/api/pos/sales/${id}/cancel`, { reason }),
+    onSuccess: (sale) => {
+      qc.setQueryData(['pos', 'sale', id], sale);
+      setAsking(false);
+      toast.success('Invoice canceled');
+      // Totals, stock, stamps and Cash Book all change.
+      void qc.invalidateQueries();
+    },
+  });
+
+  if (s && asking) {
+    return (
+      <Modal key="cancel" open onClose={() => !cancel.isPending && setAsking(false)} title={`Cancel ${s.invoiceNo}?`}
+        footer={<>
+          <Button variant="secondary" onClick={() => setAsking(false)} disabled={cancel.isPending}>Keep invoice</Button>
+          <Button variant="danger" onClick={() => cancel.mutate()} loading={cancel.isPending}>Yes, cancel invoice</Button>
+        </>}>
+        <div className="space-y-4 text-sm text-slate-600">
+          <div className="flex justify-between rounded-lg bg-slate-50 px-3 py-2 font-semibold text-slate-900"><span>Total</span><span className="tabular-nums">{m(s.total)}</span></div>
+          <p>The invoice comes out of sales, commission, tips, shifts and the Cash Book of its business day. Stock and loyalty stamps are put back. This cannot be undone.</p>
+          <p>Money is not refunded automatically. Give it back to the customer yourself.</p>
+          <Field label="Reason (optional)"><Textarea rows={2} maxLength={300} value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
+          {cancel.error && <Alert tone="error">{(cancel.error as Error).message}</Alert>}
+        </div>
+      </Modal>
+    );
+  }
+
   const footer = (
     <>
+      {s?.status === 'completed' && can(POS.cancel) && <Button variant="danger" className="me-auto" icon={<Ban className="h-4 w-4" />} onClick={() => setAsking(true)}>Cancel</Button>}
       <Button variant="secondary" onClick={onClose}>Close</Button>
       <Button icon={<Printer className="h-4 w-4" />} disabled={!s} onClick={() => s && printReceipt(s, me.tenant.name, me.tenant.currency)}>Print (80mm)</Button>
     </>
@@ -628,6 +711,13 @@ function InvoiceModal({ id, money, onClose }: { id: string | null; money: (v: nu
     <Modal open={!!id} onClose={onClose} title={s ? `Invoice ${s.invoiceNo}` : 'Invoice'} size="lg" footer={footer}>
       {q.isLoading ? <Spinner /> : q.isError ? <ErrorState error={q.error} /> : s && (
         <div className="space-y-4 text-sm">
+          {s.status === 'canceled' && (
+            <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-red-700">
+              <p className="font-semibold">Canceled</p>
+              <p><span>{s.canceledByName ?? '—'}</span> · <span>{s.canceledAt ? new Date(s.canceledAt).toLocaleString() : '—'}</span></p>
+              {s.cancelReason && <p translate="no">{s.cancelReason}</p>}
+            </div>
+          )}
           <div className="grid grid-cols-2 gap-x-6 gap-y-1 text-slate-600 sm:grid-cols-4">
             <div><p className="text-xs text-slate-400">Date</p>{new Date(s.createdAt).toLocaleString()}</div>
             <div><p className="text-xs text-slate-400">Business day</p>{s.businessDate ? fmtDay(s.businessDate) : '—'}</div>
@@ -663,6 +753,41 @@ function InvoiceModal({ id, money, onClose }: { id: string | null; money: (v: nu
 
 function Line({ label, value, bold }: { label: string; value: string; bold?: boolean }) {
   return <div className={clsx('flex justify-between gap-4', bold ? 'border-t border-slate-200 pt-1 font-semibold text-slate-900' : 'text-slate-600')}><span>{label}</span><span className="tabular-nums">{value}</span></div>;
+}
+
+// ---- canceled invoices -------------------------------------------------------------------------
+
+function CanceledTab({ r, money, onInvoice }: { r: CanceledReport; money: (v: number) => string; onInvoice: (id: string) => void }) {
+  return (
+    <div className="space-y-4">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Kpi label="Canceled invoices" value={String(r.totals.invoices)} hint="in these days" />
+        <Kpi label="Canceled value" value={money(r.totals.value)} hint="tips included" />
+      </div>
+      {!r.invoices.length ? <Card><EmptyState title="No canceled invoices" description="Pick other dates or another branch." /></Card> : (
+        <Card padded={false}>
+          <Table head={<>
+            <th className={th}>Invoice</th><th className={th}>Business day</th><th className={th}>Canceled on</th><th className={th}>Canceled by</th><th className={th}>Reason</th>
+            <th className={th}>Branch</th><th className={th}>Cashier</th><th className={th}>Paid by</th><th className={clsx(th, num)}>Total</th>
+          </>}>
+            {r.invoices.map((x) => (
+              <tr key={x.id}>
+                <td className={td}><button type="button" onClick={() => onInvoice(x.id)} className="font-medium text-brand-700 hover:underline">{x.invoiceNo}</button></td>
+                <td className={td}>{x.businessDate ? fmtDay(x.businessDate) : '—'}</td>
+                <td className={td}>{fmtStamp(x.canceledAt)}</td>
+                <td className={td}>{x.canceledBy ?? '—'}</td>
+                <td className={clsx(td, 'min-w-40 max-w-xs !whitespace-normal break-words')} translate="no">{x.reason ?? '—'}</td>
+                <td className={td}>{x.branchName}</td>
+                <td className={td}>{x.cashierName}</td>
+                <td className={td}>{x.paidBy}</td>
+                <td className={clsx(td, num, 'font-semibold')}>{money(x.total)}</td>
+              </tr>
+            ))}
+          </Table>
+        </Card>
+      )}
+    </div>
+  );
 }
 
 // ---- shifts -----------------------------------------------------------------------------------
