@@ -54,11 +54,11 @@ interface CommissionReport {
 
 const TABS: { key: Tab; label: string; hint: string }[] = [
   { key: 'sales', label: 'Sales Report', hint: 'Every bill by business day. A day runs from Day Open to Close, even past midnight.' },
-  { key: 'staff', label: 'Staff wise Sales Report', hint: 'Services and packages per staff member, the commission they earned and tips they received.' },
+  { key: 'daily', label: 'Daily Report', hint: 'One row per business day: what was sold, how it was paid, and the net income after tips.' },
   { key: 'analysis', label: 'Sales Analysis', hint: 'Trends and what sells: by day, type, category, item, payment and hour.' },
+  { key: 'staff', label: 'Staff wise Sales Report', hint: 'Services and packages per staff member, the commission they earned and tips they received.' },
   { key: 'commission', label: 'Staff Commission Report', hint: 'Every service a staff member did, after discount, with the commission they earned.' },
   { key: 'shifts', label: 'Shift Report', hint: 'Cashier shifts from Day Open to Close: what each one billed and the commission earned in it.' },
-  { key: 'daily', label: 'Daily Report', hint: 'One row per business day: what was sold, how it was paid, and the net income after tips.' },
 ];
 
 // ---- dates ------------------------------------------------------------------------------------

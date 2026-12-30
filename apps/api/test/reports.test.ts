@@ -125,7 +125,7 @@ describe('Access', () => {
   it('shows the Reports menu to those who may see it', async () => {
     const menu = (s: any) => s.me.navigation.find((n: any) => n.key === 'reports');
     const o = menu(await login(app, 'ACME', 'acme.owner'));
-    expect(o.children.map((c: any) => c.label)).toEqual(['Sales Report', 'Staff wise Sales Report', 'Sales Analysis', 'Staff Commission Report', 'Shift Report', 'Daily Report']);
+    expect(o.children.map((c: any) => c.label)).toEqual(['Sales Report', 'Daily Report', 'Sales Analysis', 'Staff wise Sales Report', 'Staff Commission Report', 'Shift Report']);
     expect(menu(await login(app, 'ACME', 'acme.cashier'))).toBeUndefined();
   });
 });
