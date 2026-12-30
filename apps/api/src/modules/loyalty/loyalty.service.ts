@@ -5,13 +5,13 @@
  *   - Using the highest reward takes its stamps off and starts a new card; any extra stamps carry over.
  */
 import { DEFAULT_LOYALTY_REWARDS, type LoyaltyReward } from '@biz/shared';
-import { and, eq } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
 import { isModuleEnabledForBranch } from '../../core/access';
 import type { TenantUserContext } from '../../core/context';
 import { schema, type Tx } from '../../core/db';
 import { badRequest } from '../../core/errors';
 
-const { loyaltyCards, loyaltyEntries, loyaltySettings } = schema;
+const { loyaltyCards, loyaltyEntries, loyaltySettings, posSales } = schema;
 
 export interface CardState { stamps: number; used: number[] }
 
@@ -64,5 +64,35 @@ export async function recordSale(tx: Tx, a: TenantUserContext, card: typeof loya
   await tx.insert(loyaltyEntries).values({
     tenantId: a.tenantId, customerId: card.customerId, saleId, type: reward ? 'reward' : 'earn', change, stampsAfter: stamps,
     rewardStamps: reward?.stamps ?? null, rewardPercent: reward ? reward.percent.toFixed(2) : null, createdBy: a.userId, createdByName: a.user.fullName,
+  });
+}
+
+/**
+ * Takes back what a canceled bill did to its customer's card: the stamp it earned comes off (never
+ * below zero), or the reward it used can be used again. Bills without a stamp entry change nothing.
+ */
+export async function reverseSale(tx: Tx, a: TenantUserContext, saleId: string, invoice: string) {
+  const [entry] = await tx.select().from(loyaltyEntries).where(and(eq(loyaltyEntries.tenantId, a.tenantId), eq(loyaltyEntries.saleId, saleId)));
+  if (!entry) return;
+  const card = await lockCard(tx, a.tenantId, entry.customerId);
+  let used = card.used;
+  if (entry.type === 'reward') {
+    // Rewards used by bills that still stand; a highest reward (it takes stamps off) starts a new card.
+    const rewards = await tx.select({ id: loyaltyEntries.id, stamps: loyaltyEntries.rewardStamps, change: loyaltyEntries.change, status: posSales.status })
+      .from(loyaltyEntries).innerJoin(posSales, eq(posSales.id, loyaltyEntries.saleId))
+      .where(and(eq(loyaltyEntries.tenantId, a.tenantId), eq(loyaltyEntries.customerId, entry.customerId), eq(loyaltyEntries.type, 'reward')))
+      .orderBy(asc(loyaltyEntries.createdAt));
+    used = [];
+    for (const r of rewards) {
+      if (r.id === entry.id || r.status !== 'completed') continue;
+      if (r.change < 0) used = [];
+      else if (!used.includes(r.stamps!)) used.push(r.stamps!);
+    }
+  }
+  const stamps = Math.max(0, card.stamps - entry.change);
+  await tx.update(loyaltyCards).set({ stamps, used, updatedAt: new Date() }).where(eq(loyaltyCards.id, card.id));
+  await tx.insert(loyaltyEntries).values({
+    tenantId: a.tenantId, customerId: entry.customerId, type: 'adjust', change: stamps - card.stamps, stampsAfter: stamps,
+    reason: `${invoice} canceled`, createdBy: a.userId, createdByName: a.user.fullName,
   });
 }

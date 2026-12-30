@@ -5,7 +5,7 @@
  */
 export interface ReceiptSale {
   invoiceNo: string; branchName: string; branchAddress?: string | null; branchPhone?: string | null;
-  cashierName: string; createdAt: string;
+  cashierName: string; createdAt: string; status?: string;
   customerName?: string | null; customerMobile?: string | null;
   subtotal: string; discountAmount: string; tipAmount: string; tipStaffName: string | null; total: string; changeDue: string | null;
   items: { id: string; name: string; quantity: string; unitPrice?: string; lineTotal: string; staffName: string | null }[];
@@ -28,6 +28,7 @@ td { padding: .8mm 0; vertical-align: top }
 .q { width: 8mm; text-align: center } .r { text-align: right; white-space: nowrap }
 .s { font-size: 11.5px }
 .b td { font-weight: 700; font-size: 14px }
+.cx { margin: 1mm 0 2mm; padding: 1mm; border: 2px solid #000; text-align: center; font-size: 16px; font-weight: 700 }
 .ty { margin-top: 4mm; text-align: center; font-style: italic; font-size: 14px }
 `;
 
@@ -47,6 +48,7 @@ export function receiptHtml(sale: ReceiptSale, company: string, currency: string
   const pays = sale.payments.map((p) => kv(`Paid by ${esc(p.paymentTypeName)}${p.reference ? ` (${esc(p.reference)})` : ''}`, m(p.amount))).join('');
 
   return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(sale.invoiceNo)}</title><style>${CSS}</style></head><body>
+${sale.status === 'canceled' ? '<div class="cx">CANCELED</div>' : ''}
 <h1>${esc(company)}</h1>
 <div>${esc(sale.branchName)}</div>
 <div>${esc(sale.invoiceNo)} · ${esc(new Date(sale.createdAt).toLocaleString())}</div>
