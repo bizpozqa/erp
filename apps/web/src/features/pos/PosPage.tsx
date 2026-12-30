@@ -6,15 +6,16 @@
 import { POS } from '@biz/shared';
 import { useQuery } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { CheckCircle2, HandCoins, Star, Minus, Phone, Plus, Printer, Search, ShoppingCart, Stamp, UserPlus, UserRound, X } from 'lucide-react';
+import { CheckCircle2, HandCoins, Star, Minus, Phone, Plus, Printer, Search, Settings, ShoppingCart, Stamp, UserPlus, UserRound, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Button, EmptyState, ErrorState, Field, Forbidden, Input, Modal, Select, Spinner, toast } from '../../components/ui';
+import { Alert, Button, EmptyState, ErrorState, Field, Forbidden, Input, Modal, Select, Spinner, Switch, toast } from '../../components/ui';
 import { useDebounced } from '../../lib/hooks';
 import { api, ApiError } from '../../lib/api';
 import { printReceipt } from '../../lib/receipt';
 import { DayOpenScreen, useShift } from './Shift';
 import { RecentBills, useShiftBills } from './RecentBills';
 import { useAuth, useTenantMe } from '../../lib/auth';
+import { useOneTapPay } from './oneTapPay';
 import { ReadyBadges, StampDots, type StampCardData } from '../loyalty/StampCard';
 
 type Kind = 'product' | 'service' | 'package';
@@ -474,6 +475,13 @@ function CheckoutModal({ cart, customer, card, subtotal, catalog, fmt, onClose, 
   const [lines, setLines] = useState<PayLine[]>(firstCash ? [{ key: nextKey++, typeId: firstCash.id, amount: '', reference: '' }] : []);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [settings, setSettings] = useState(false);
+  const closeSettings = () => setSettings(false);
+  // One-tap payment: tapping Cash or Card pays the whole bill and saves the sale.
+  // "Split payment" goes back to the payment lines for this bill only.
+  const [oneTap, setOneTap] = useOneTapPay();
+  const [split, setSplit] = useState(false);
+  const quick = oneTap && !split;
 
   // A loyalty reward takes the place of the typed discount.
   const ready = card?.rewards.filter((r) => r.state === 'ready') ?? [];
@@ -500,16 +508,22 @@ function CheckoutModal({ cart, customer, card, subtotal, catalog, fmt, onClose, 
   const pickTipNote = (v: number) => { setTipNote(v); setTip(String(v)); };
   const currency = fmt(0).replace(/[\d.,\s]/g, '') || '';
 
-  const complete = async () => {
+  const complete = async (whole?: PayType) => {
+    if (saving) return;
     setError('');
     if (discError) return setError('Fix the discount first.');
-    if (!lines.length && due > 0) return setError('Add at least one payment.');
-    const missingRef = due > 0 && lines.find((l) => typeOf(l.typeId)?.requiresReference && !l.reference.trim());
-    if (missingRef) return setError(`Enter the ${typeOf(missingRef.typeId)!.name} reference number.`);
-    if (remaining > 0) return setError(`${fmt(remaining)} is still to pay.`);
-    if (nonCash > due) return setError('Card and other non-cash payments cannot be more than the bill. Only cash can give change.');
-    const payments = lines.map((l, i) => ({ paymentTypeId: l.typeId, amount: eff[i], reference: l.reference.trim() || null })).filter((p) => p.amount > 0);
-    if (!payments.length && due > 0) return setError('Add at least one payment.');
+    let payments: { paymentTypeId: string; amount: number; reference: string | null }[];
+    if (whole || due === 0) {
+      payments = whole && due > 0 ? [{ paymentTypeId: whole.id, amount: due, reference: null }] : [];
+    } else {
+      if (!lines.length) return setError('Add at least one payment.');
+      const missingRef = lines.find((l) => typeOf(l.typeId)?.requiresReference && !l.reference.trim());
+      if (missingRef) return setError(`Enter the ${typeOf(missingRef.typeId)!.name} reference number.`);
+      if (remaining > 0) return setError(`${fmt(remaining)} is still to pay.`);
+      if (nonCash > due) return setError('Card and other non-cash payments cannot be more than the bill. Only cash can give change.');
+      payments = lines.map((l, i) => ({ paymentTypeId: l.typeId, amount: eff[i], reference: l.reference.trim() || null })).filter((p) => p.amount > 0);
+      if (!payments.length) return setError('Add at least one payment.');
+    }
     setSaving(true);
     try {
       const sale = await api.post<Sale>('/api/pos/sales', {
@@ -528,14 +542,29 @@ function CheckoutModal({ cart, customer, card, subtotal, catalog, fmt, onClose, 
     }
   };
 
+  const tapPayment = (p: PayType) => {
+    // A type that needs a reference number cannot finish in one tap: open its line to type it.
+    if (quick && !(p.requiresReference && due > 0)) return void complete(p);
+    setError('');
+    const line = { key: nextKey++, typeId: p.id, amount: '', reference: '' };
+    if (quick) { setSplit(true); setLines([line]); } else setLines((ls) => [...ls, line]);
+  };
+
   return (
-    <Modal open onClose={onClose} title="Checkout"
-      footer={<><Button variant="secondary" onClick={onClose}>Back</Button><Button onClick={complete} loading={saving} className="bg-green-600 hover:bg-green-700">Complete sale · {fmt(due)}</Button></>}>
+    // While the settings pop-up is open, Escape closes only that one.
+    <Modal open onClose={settings ? closeSettings : onClose} title="Checkout"
+      footer={<><Button variant="secondary" onClick={onClose}>Back</Button>{(!quick || due === 0) && <Button onClick={() => complete()} loading={saving} className="bg-green-600 hover:bg-green-700">Complete sale · {fmt(due)}</Button>}</>}>
       <div className="space-y-5 text-sm">
-        <p className="flex items-center gap-2 text-slate-600">
-          <UserRound className="h-4 w-4" />
+        <div className="flex items-center justify-between gap-3">
+        <p className="flex min-w-0 items-center gap-2 text-slate-600">
+          <UserRound className="h-4 w-4 shrink-0" />
           {customer ? <span><b className="text-slate-900">{customer.name}</b> · {customer.mobile}</span> : <span>Walk-in customer</span>}
         </p>
+        <button type="button" onClick={() => setSettings(true)} aria-label="Checkout settings" title="Checkout settings"
+          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-yellow-400 text-yellow-950 shadow-sm hover:bg-yellow-500">
+          <Settings className="h-5 w-5" />
+        </button>
+        </div>
         {ready.length > 0 && (
           <div className="space-y-2.5 rounded-xl border border-emerald-200 bg-emerald-50 p-3">
             <p className="flex items-center gap-2 font-semibold text-emerald-800"><Stamp className="h-[18px] w-[18px]" /> Loyalty reward</p>
@@ -611,19 +640,27 @@ function CheckoutModal({ cart, customer, card, subtotal, catalog, fmt, onClose, 
         )}
 
         <div>
-          <p className="font-semibold text-slate-800">Payment</p>
-          <p className="mb-2 text-xs text-slate-500">Tap a payment type to add it. Use more than one to split the bill; an empty amount pays the rest.</p>
+          <div className="flex items-center justify-between gap-3">
+            <p className="font-semibold text-slate-800">Payment</p>
+            {oneTap && due > 0 && (
+              <button type="button" disabled={saving} onClick={() => { setError(''); setSplit(!split); }} className="text-sm font-semibold text-brand-700 hover:underline">
+                {split ? 'Back to one-tap payment' : 'Split payment'}
+              </button>
+            )}
+          </div>
+          <p className="mb-2 text-xs text-slate-500">{quick ? 'Tap a payment type to pay the full amount and complete the sale.' : 'Tap a payment type to add it. Use more than one to split the bill; an empty amount pays the rest.'}</p>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
             {catalog.paymentTypes.map((p) => (
-              <button key={p.id} type="button" onClick={() => { setError(''); setLines((ls) => [...ls, { key: nextKey++, typeId: p.id, amount: '', reference: '' }]); }}
-                className="min-h-[52px] rounded-lg border border-slate-300 bg-white text-[15px] font-bold text-slate-700 hover:border-brand-600 hover:bg-brand-50">
-                + {p.name}
+              <button key={p.id} type="button" disabled={saving} onClick={() => tapPayment(p)}
+                className={clsx('min-h-[52px] rounded-lg border text-[15px] font-bold disabled:opacity-60',
+                  quick ? 'border-green-600 bg-green-600 text-white hover:bg-green-700' : 'border-slate-300 bg-white text-slate-700 hover:border-brand-600 hover:bg-brand-50')}>
+                {!quick && '+ '}{p.name}
               </button>
             ))}
           </div>
           {!catalog.paymentTypes.length && <Alert tone="warning">No payment types yet. Add them in Masters › Payment Types.</Alert>}
           <div className="mt-2.5 space-y-2">
-            {lines.map((l, i) => {
+            {!quick && lines.map((l, i) => {
               const pt = typeOf(l.typeId);
               return (
                 <div key={l.key} className="space-y-2 rounded-lg border border-slate-200 p-2.5">
@@ -647,13 +684,23 @@ function CheckoutModal({ cart, customer, card, subtotal, catalog, fmt, onClose, 
           <div className="flex justify-between text-slate-600"><span>Discount{discount > 0 && mode === 'percent' ? ` (${dv}%)` : ''}</span><span>− {fmt(discount)}</span></div>
           {tipAmount > 0 && <div className="flex justify-between text-amber-700"><span>Tip{tipStaff ? ` (${catalog.staff.find((s) => s.id === tipStaff)?.fullName})` : ''}</span><span>+ {fmt(tipAmount)}</span></div>}
           <div className="flex justify-between text-lg font-bold text-slate-900"><span>To pay</span><span>{fmt(due)}</span></div>
-          <div className="flex justify-between text-slate-600"><span>Paid</span><span>{fmt(paid)}</span></div>
-          {remaining > 0
+          {!quick && <div className="flex justify-between text-slate-600"><span>Paid</span><span>{fmt(paid)}</span></div>}
+          {quick ? null : remaining > 0
             ? <div className="flex justify-between font-bold text-red-700"><span>Still to pay</span><span>{fmt(remaining)}</span></div>
             : <div className="flex justify-between font-bold text-green-700"><span>Change to give</span><span>{fmt(change)}</span></div>}
         </div>
         {error && <Alert tone="error">{error}</Alert>}
       </div>
+      <Modal open={settings} onClose={closeSettings} title="Checkout settings" footer={<Button onClick={closeSettings}>Done</Button>}>
+        <div className="flex items-start justify-between gap-4 text-sm">
+          <div>
+            <p className="font-semibold text-slate-900">Tap Cash / Card to complete payment</p>
+            <p className="mt-1 text-slate-500">One tap pays the full amount and saves the sale, without clicking Complete sale.</p>
+          </div>
+          <Switch label="Tap Cash / Card to complete payment" checked={oneTap} onChange={(on) => { setOneTap(on); setSplit(false); setError(''); }} />
+        </div>
+        <p className="mt-4 text-xs text-slate-500">This setting is saved on this device only.</p>
+      </Modal>
     </Modal>
   );
 }
