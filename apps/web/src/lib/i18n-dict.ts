@@ -757,7 +757,6 @@ export const DICT: Record<string, [ar: string, tr: string]> = {
   "given at checkout": ["مُنح عند الدفع", "ödemede verilen"],
   "paid on top, for staff": ["مدفوع إضافيًا للموظفين", "personel için ayrıca ödenen"],
   "net sales − tips": ["صافي المبيعات − الإكراميات", "net satış − bahşiş"],
-  "net sales ÷ bills": ["صافي المبيعات ÷ الفواتير", "net satış ÷ fiş"],
   "all payments, change given back": ["كل المدفوعات، بعد إرجاع الباقي", "tüm ödemeler, para üstü düşülmüş"],
   "No sales in these days": ["لا توجد مبيعات في هذه الأيام", "Bu günlerde satış yok"],
   "Pick other dates or another branch.": ["اختر تواريخ أو فرعًا آخر.", "Başka tarihler veya şube seçin."],
