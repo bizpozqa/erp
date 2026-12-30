@@ -7,7 +7,7 @@ import { currentLocale } from '../../lib/i18n';
 import { POS } from '@biz/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { Ban, Download, Eye, Printer } from 'lucide-react';
+import { Ban, CalendarDays, Download, Eye, Printer } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { NavLink, useSearchParams } from 'react-router-dom';
 import { Alert, Button, Card, EmptyState, ErrorState, Field, Modal, PageHeader, Spinner, Textarea, toast } from '../../components/ui';
@@ -65,7 +65,7 @@ const TABS: { key: Tab; label: string; hint: string }[] = [
   { key: 'analysis', label: 'Sales Analysis', hint: 'Trends and what sells: by day, type, category, item, payment and hour.' },
   { key: 'commission', label: 'Staff Commission Report', hint: 'Every service a staff member did, after discount, with the commission they earned.' },
   { key: 'shifts', label: 'Shift Report', hint: 'Cashier shifts from Day Open to Close: what each one billed and the commission earned in it.' },
-  { key: 'daily', label: 'Daily Report', hint: 'One row per business day: what was sold, how it was paid, and the net income after tips.' },
+  { key: 'daily', label: 'Daily Report', hint: 'One row per business day: what was sold and how it was paid.' },
   { key: 'business-day', label: 'Business Day', hint: 'What is left each day after staff commission and expenses.' },
   { key: 'canceled', label: 'Canceled Invoices', hint: 'Invoices that were canceled, by the day of cancellation. They do not count in any other report.' },
 ];
@@ -86,6 +86,21 @@ export const shift = (d: string, days: number) => {
   return x.toISOString().slice(0, 10);
 };
 const fmtDay = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString(currentLocale(), { weekday: 'short', day: 'numeric', month: 'short' });
+/**
+ * Date picker that always reads DD/MM/YYYY. The browser's own date box follows the computer's
+ * regional format, so it sits invisible on top and only opens the calendar.
+ */
+function DateBox({ value, onChange, ...rest }: { id?: string; value: string; min?: string; max?: string; onChange: (v: string) => void }) {
+  return (
+    <span className="relative inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm tabular-nums text-slate-700 focus-within:border-blue-500 focus-within:ring-2 focus-within:ring-blue-100">
+      <span dir="ltr" translate="no">{dmy(value)}</span>
+      <CalendarDays className="h-4 w-4 text-slate-500" aria-hidden />
+      <input {...rest} type="date" value={value} onChange={(e) => e.target.value && onChange(e.target.value)}
+        onClick={(e) => { try { e.currentTarget.showPicker(); } catch { /* the browser opens its own */ } }}
+        className="absolute inset-0 h-full w-full cursor-pointer opacity-0" />
+    </span>
+  );
+}
 
 /** Daily = today, Weekly = this week from Sunday, Monthly = this month. Custom = the From/To dates. */
 function presets(today: string) {
@@ -199,12 +214,11 @@ export function ReportsPage({ tab }: { tab: Tab }) {
         { key: 'bills', title: 'Bills' }, { key: 'amount', title: 'Sales' }, { key: 'commission', title: 'Commission' }, { key: 'tips', title: 'Tips' },
       ], r.staff, name);
     } else if (tab === 'daily') {
-      const rows = [...r.days].reverse().map((d) => withPay({ ...dailyRow(d), date: d.date }));
+      const rows = [...r.days].reverse().map((d) => withPay({ ...dailyRow(d), date: dmy(d.date) }));
       if (r.days.length > 1) rows.push(withPay({ ...dailyRow({ ...r.totals, services: sum(r.days, 'services'), packages: sum(r.days, 'packages') }), date: 'Total' }));
       await exportRows([
         { key: 'date', title: 'Date', width: 14 }, { key: 'services', title: 'Service Count' }, { key: 'packages', title: 'Package' }, { key: 'bills', title: 'Bill Count' },
-        { key: 'sales', title: 'Sales' }, { key: 'discount', title: 'Discount' }, { key: 'netSales', title: 'Net sales' }, ...payCols,
-        { key: 'tips', title: 'Tips' }, { key: 'netIncome', title: 'Net Income' },
+        { key: 'sales', title: 'Sales' }, ...payCols,
       ], rows, name);
     } else if (tab === 'analysis') {
       await exportRows([
@@ -263,12 +277,10 @@ export function ReportsPage({ tab }: { tab: Tab }) {
           </button>
         </div>
         <label className="flex items-center gap-2 text-sm text-slate-600">From
-          <input id="report-from" type="date" value={from} max={today} onChange={(e) => e.target.value && set({ from: e.target.value, to: e.target.value > to ? e.target.value : to })}
-            className="rounded-lg border border-slate-300 px-2 py-1.5 text-sm" />
+          <DateBox id="report-from" value={from} max={today} onChange={(v) => set({ from: v, to: v > to ? v : to })} />
         </label>
         <label className="flex items-center gap-2 text-sm text-slate-600">To
-          <input type="date" value={to} min={from} onChange={(e) => e.target.value && set({ to: e.target.value })}
-            className="rounded-lg border border-slate-300 px-2 py-1.5 text-sm" />
+          <DateBox value={to} min={from} onChange={(v) => set({ to: v })} />
         </label>
         </>)}
         {isShifts && shiftView === 'open' && <span className="text-sm text-slate-500">Shifts that are open right now. Updates every 30 seconds.</span>}
@@ -309,11 +321,10 @@ export function ReportsPage({ tab }: { tab: Tab }) {
       ) : q.isLoading ? <Spinner /> : q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} /> : r && (
         <>
           {tab === 'daily' ? (
-          <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-5">
-            <Kpi label="Net sales" value={money(dailyRow({ ...r.totals, services: 0, packages: 0 }).netSales)} hint={`${r.totals.bills} bill${r.totals.bills === 1 ? '' : 's'}`} />
-            <Kpi label="Discount" value={money(r.totals.discount)} hint="given at checkout" />
-            <Kpi label="Tips" value={money(r.totals.tips)} hint="paid on top, for staff" />
-            <Kpi label="Net Income" value={money(r.totals.net)} hint="net sales − tips" />
+          <div className="mb-4 grid grid-cols-2 gap-3 lg:flex lg:[&>*]:flex-1">
+            <Kpi label="Sales" value={money(dailyRow({ ...r.totals, services: 0, packages: 0 }).sales)} hint={`${r.totals.bills} bill${r.totals.bills === 1 ? '' : 's'}, after discount`} />
+            {/* One box per payment type; together they add up to Sales. */}
+            {r.paymentTypes.map((p) => <Kpi key={p.id} label={p.name} value={money(r.totals.payments[p.id] ?? 0)} hint="received" />)}
             <Kpi label="Services" value={String(sum(r.days, 'services'))} hint={`${sum(r.days, 'packages')} package${sum(r.days, 'packages') === 1 ? '' : 's'}`} />
           </div>
           ) : (
@@ -365,18 +376,17 @@ export function Table({ head, children, foot }: { head: ReactNode; children: Rea
 type TabProps = { r: Report; money: (v: number) => string };
 
 /**
- * Daily Report figures. Tips are paid on top of the bill, so here Sales and Net sales include them
- * (Net sales = what was paid in Cash, Card, Fawran…) and Net Income = Net sales − Tips.
+ * Daily Report figures. Sales is after discount and includes tips, which are paid on top of the bill
+ * (Sales = what was paid in Cash, Card, Fawran…).
  */
 type DayIn = Money & { services: number; packages: number };
 const round2 = (n: number) => Math.round(n * 100) / 100;
 function dailyRow(m: DayIn) {
-  return { ...m, sales: round2(m.gross + m.tips), netSales: round2(m.net + m.tips), netIncome: m.net };
+  return { ...m, sales: round2(m.net + m.tips) };
 }
 const sum = (days: Report['days'], k: 'services' | 'packages') => days.reduce((n, d) => n + d[k], 0);
 
 function DailyTab({ r, money }: TabProps) {
-  const inc = 'bg-emerald-50 text-emerald-700';
   const row = (label: ReactNode, m: DayIn) => {
     const d = dailyRow(m);
     return (
@@ -385,28 +395,23 @@ function DailyTab({ r, money }: TabProps) {
         <td className={clsx(td, num)}>{d.services}</td>
         <td className={clsx(td, num)}>{d.packages}</td>
         <td className={clsx(td, num)}>{d.bills}</td>
-        <td className={clsx(td, num)}>{money(d.sales)}</td>
-        <td className={clsx(td, num)}>{money(d.discount)}</td>
-        <td className={clsx(td, num, 'font-semibold')}>{money(d.netSales)}</td>
+        <td className={clsx(td, num, 'font-semibold')}>{money(d.sales)}</td>
         {r.paymentTypes.map((p) => <td key={p.id} className={clsx(td, num)}>{money(d.payments[p.id] ?? 0)}</td>)}
-        <td className={clsx(td, num)}>{money(d.tips)}</td>
-        <td className={clsx(td, num, 'font-semibold', inc)}>{money(d.netIncome)}</td>
       </>
     );
   };
   return (
     <Card title="By business day" padded={false}>
-      <p className="px-4 pt-3 text-xs text-slate-500 sm:px-5">A business day runs from Day Open to Close, even past midnight. Net Income = Net sales − Tips.</p>
+      <p className="px-4 pt-3 text-xs text-slate-500 sm:px-5">A business day runs from Day Open to Close, even past midnight. Sales are after discount and include tips.</p>
       <Table
         head={<>
           <th className={th}>Date</th><th className={clsx(th, num)}>Service Count</th><th className={clsx(th, num)}>Package</th><th className={clsx(th, num)}>Bill Count</th>
-          <th className={clsx(th, num)}>Sales</th><th className={clsx(th, num)}>Discount</th><th className={clsx(th, num)}>Net sales</th>
+          <th className={clsx(th, num)}>Sales</th>
           {r.paymentTypes.map((p) => <th key={p.id} className={clsx(th, num)}>{p.name}</th>)}
-          <th className={clsx(th, num)}>Tips</th><th className={clsx(th, num, 'text-emerald-700')}>Net Income</th>
         </>}
         foot={r.days.length > 1 ? <tr>{row('Total', { ...r.totals, services: sum(r.days, 'services'), packages: sum(r.days, 'packages') })}</tr> : undefined}
       >
-        {[...r.days].reverse().map((d) => <tr key={d.date}>{row(fmtDay(d.date), d)}</tr>)}
+        {[...r.days].reverse().map((d) => <tr key={d.date}>{row(dmy(d.date), d)}</tr>)}
       </Table>
     </Card>
   );
