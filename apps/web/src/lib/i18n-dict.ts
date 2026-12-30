@@ -761,6 +761,7 @@ export const DICT: Record<string, [ar: string, tr: string]> = {
   "All cashiers": ["كل الكاشيرين", "Tüm kasiyerler"],
   "Chosen staff": ["الموظف المختار", "Seçilen personel"],
   "All my branches": ["كل فروعي", "Tüm şubelerim"],
+  "received": ["مُستلَم", "alınan"],
   "given at checkout": ["مُنح عند الدفع", "ödemede verilen"],
   "paid on top, for staff": ["مدفوع إضافيًا للموظفين", "personel için ayrıca ödenen"],
   "net sales − tips": ["صافي المبيعات − الإكراميات", "net satış − bahşiş"],
@@ -1048,6 +1049,7 @@ const NOUNS: Record<string, [string, string]> = {
 export const PATTERNS: [RegExp, (m: RegExpExecArray) => [string, string] | null][] = [
   [/^Welcome, (.+)$/, (m) => [`مرحبًا، ${m[1]}`, `Hoş geldiniz, ${m[1]}`]],
   [/^(\d+) active$/, (m) => [`${m[1]} نشط`, `${m[1]} aktif`]],
+  [/^(\d+) bills?, after discount$/, (m) => [`${m[1]} فاتورة، بعد الخصم`, `${m[1]} fiş, indirim sonrası`]],
   [/^(\d+) bills?$/, (m) => [`${m[1]} فاتورة`, `${m[1]} fiş`]],
   [/^(\d+) shifts?$/, (m) => [`${m[1]} وردية`, `${m[1]} vardiya`]],
   [/^([\d.]+)% ready$/, (m) => [`${m[1]}% جاهز`, `%${m[1]} hazır`]],

@@ -266,12 +266,18 @@ export function ReportsPage({ tab }: { tab: Tab }) {
       ) : q.isLoading ? <Spinner /> : q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} /> : r && (
         <>
           {tab === 'daily' ? (
-          <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-5">
-            <Kpi label="Net sales" value={money(dailyRow({ ...r.totals, services: 0, packages: 0 }).netSales)} hint={`${r.totals.bills} bill${r.totals.bills === 1 ? '' : 's'}`} />
-            <Kpi label="Discount" value={money(r.totals.discount)} hint="given at checkout" />
-            <Kpi label="Tips" value={money(r.totals.tips)} hint="paid on top, for staff" />
-            <Kpi label="Net Income" value={money(r.totals.net)} hint="net sales − tips" />
-            <Kpi label="Services" value={String(sum(r.days, 'services'))} hint={`${sum(r.days, 'packages')} package${sum(r.days, 'packages') === 1 ? '' : 's'}`} />
+          <div className="mb-4 space-y-3">
+            {/* Money in: Sales after discount, then one box per payment type (they add up to Sales). */}
+            <div className="grid grid-cols-2 gap-3 lg:flex lg:[&>*]:flex-1">
+              <Kpi label="Sales" value={money(dailyRow({ ...r.totals, services: 0, packages: 0 }).netSales)} hint={`${r.totals.bills} bill${r.totals.bills === 1 ? '' : 's'}, after discount`} />
+              {r.paymentTypes.map((p) => <Kpi key={p.id} label={p.name} value={money(r.totals.payments[p.id] ?? 0)} hint="received" />)}
+            </div>
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+              <Kpi label="Discount" value={money(r.totals.discount)} hint="given at checkout" />
+              <Kpi label="Tips" value={money(r.totals.tips)} hint="paid on top, for staff" />
+              <Kpi label="Net Income" value={money(r.totals.net)} hint="net sales − tips" />
+              <Kpi label="Services" value={String(sum(r.days, 'services'))} hint={`${sum(r.days, 'packages')} package${sum(r.days, 'packages') === 1 ? '' : 's'}`} />
+            </div>
           </div>
           ) : (
           <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
