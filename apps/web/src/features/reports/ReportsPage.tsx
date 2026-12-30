@@ -20,7 +20,7 @@ type Money = { bills: number; gross: number; discount: number; net: number; tips
 interface Report {
   from: string; to: string; today: string; branchId: string | null;
   paymentTypes: { id: string; name: string }[];
-  totals: Money & { averageBill: number };
+  totals: Money;
   days: (Money & { date: string; services: number; packages: number })[];
   bills: { id: string; invoiceNo: string; businessDate: string; createdAt: string; time: string; branchName: string; cashierName: string; paidBy: string; discount: number; tip: number; total: number }[];
   billsShown: number;
@@ -274,10 +274,9 @@ export function ReportsPage({ tab }: { tab: Tab }) {
             <Kpi label="Services" value={String(sum(r.days, 'services'))} hint={`${sum(r.days, 'packages')} package${sum(r.days, 'packages') === 1 ? '' : 's'}`} />
           </div>
           ) : (
-          <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-5">
+          <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
             <Kpi label="Net sales" value={money(r.totals.net)} hint={`${r.totals.bills} bill${r.totals.bills === 1 ? '' : 's'}`} />
             <Kpi label="Discount" value={money(r.totals.discount)} hint="given at checkout" />
-            <Kpi label="Average bill" value={money(r.totals.averageBill)} hint="net sales ÷ bills" />
             <Kpi label="Tips" value={money(r.totals.tips)} hint="paid on top, for staff" />
             <Kpi label="Collected" value={money(r.totals.collected)} hint="all payments, change given back" />
           </div>
