@@ -125,7 +125,7 @@ describe('Access', () => {
   it('shows the Reports menu to those who may see it', async () => {
     const menu = (s: any) => s.me.navigation.find((n: any) => n.key === 'reports');
     const o = menu(await login(app, 'ACME', 'acme.owner'));
-    expect(o.children.map((c: any) => c.label)).toEqual(['Sales Report', 'Staff wise Sales Report', 'Sales Analysis', 'Staff Commission Report', 'Shift Report', 'Daily Report']);
+    expect(o.children.map((c: any) => c.label)).toEqual(['Sales Report', 'Staff wise Sales Report', 'Sales Analysis', 'Staff Commission Report', 'Shift Report', 'Daily Report', 'Business Day']);
     expect(menu(await login(app, 'ACME', 'acme.cashier'))).toBeUndefined();
   });
 });
@@ -198,5 +198,45 @@ describe('Shift report', () => {
     expect((await owner.get(`/api/pos/reports/shifts?status=closed&userId=${seed.acme.users.cashier}`)).json().shifts).toHaveLength(0);
     expect((await owner.get('/api/pos/reports/shifts?status=closed&from=2020-01-01&to=2020-01-02')).json().shifts).toHaveLength(0);
     expect((await owner.get('/api/pos/reports/shifts')).json().shifts.some((x: any) => x.cashierName === 'Mia Cashier')).toBe(false);
+  });
+});
+
+describe('Business Day report', () => {
+  it('takes staff commission and Cash Book expenses off the sales, without tips', async () => {
+    const DT = seed.acme.branches.DT;
+    const get = async (qs = '') => (await owner.get(`/api/pos/reports/business-day${qs}`)).json();
+    const before = await get();
+    const sales = (await owner.get('/api/pos/reports/sales')).json();
+    const commission = (await owner.get('/api/pos/reports/commission')).json();
+    expect(before.days).toHaveLength(1);
+    expect(before.totals).toMatchObject({ bills: sales.totals.bills, sales: sales.totals.net, tips: 50, commission: commission.totals.commission, expenses: 0 });
+    expect(before.totals.netProfit).toBeCloseTo(sales.totals.net - commission.totals.commission, 2);
+    expect(before.days[0].staff.map((s: any) => s.name).sort()).toEqual(['Dana Downtown', 'Mark Manager']);
+
+    const entry = (date: string, body: object) => owner.post('/api/pos/cashbook/entries', { date, branchId: DT, type: 'reduce', paidTo: 'Shop', reason: 'Supplies', ...body });
+    expect((await entry(before.today, { amount: 45.5 })).statusCode).toBe(200); // an expense unless told otherwise
+    expect((await entry(before.today, { amount: 1000, paidTo: 'Bank', reason: 'Deposit', isExpense: false })).statusCode).toBe(200);
+    expect((await entry(before.today, { amount: 200, type: 'add' })).statusCode).toBe(200); // cash added is never an expense
+    await entry('2026-01-05', { amount: 30 }); // a day with an expense and no sales is a loss
+    await entry('2026-01-06', { amount: 500, isExpense: false }); // only a deposit: not listed
+
+    const after = await get();
+    expect(after.totals.expenses).toBe(45.5);
+    expect(after.totals.netProfit).toBeCloseTo(before.totals.netProfit - 45.5, 2);
+    expect(after.days[0].expenseList).toMatchObject([{ paidTo: 'Shop', reason: 'Supplies', amount: 45.5 }]);
+    expect(after.days[0].notExpenses).toMatchObject([{ paidTo: 'Bank', amount: 1000 }]);
+
+    const jan = await get('?from=2026-01-01&to=2026-01-31');
+    expect(jan.days.map((d: any) => [d.date, d.netProfit])).toEqual([['2026-01-05', -30]]);
+    const mall = await get(`?branchId=${seed.acme.branches.MALL}`);
+    expect(mall.totals).toMatchObject({ sales: 3000, commission: 0, expenses: 0, netProfit: 3000 });
+  });
+
+  it('is limited to the branches of the user and hidden from cashiers', async () => {
+    const max = api(app, await login(app, 'ACME', 'acme.bm.mall'));
+    expect((await max.get('/api/pos/reports/business-day')).json().totals).toMatchObject({ bills: 1, expenses: 0 });
+    expect((await max.get(`/api/pos/reports/business-day?branchId=${seed.acme.branches.DT}`)).statusCode).toBe(400);
+    const cashier = api(app, await login(app, 'ACME', 'acme.cashier'));
+    expect((await cashier.get('/api/pos/reports/business-day')).statusCode).toBe(403);
   });
 });

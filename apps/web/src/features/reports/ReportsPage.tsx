@@ -14,8 +14,9 @@ import { api } from '../../lib/api';
 import { useTenantMe } from '../../lib/auth';
 import { exportRows, type SheetColumn } from '../../lib/excel';
 import { printReceipt } from '../../lib/receipt';
+import { BusinessDayTab, dmy, type BusinessDayReport } from './BusinessDayTab';
 
-type Tab = 'sales' | 'staff' | 'analysis' | 'commission' | 'shifts' | 'daily';
+type Tab = 'sales' | 'staff' | 'analysis' | 'commission' | 'shifts' | 'daily' | 'business-day';
 type Money = { bills: number; gross: number; discount: number; net: number; tips: number; collected: number; payments: Record<string, number> };
 interface Report {
   from: string; to: string; today: string; branchId: string | null;
@@ -59,6 +60,7 @@ const TABS: { key: Tab; label: string; hint: string }[] = [
   { key: 'commission', label: 'Staff Commission Report', hint: 'Every service a staff member did, after discount, with the commission they earned.' },
   { key: 'shifts', label: 'Shift Report', hint: 'Cashier shifts from Day Open to Close: what each one billed and the commission earned in it.' },
   { key: 'daily', label: 'Daily Report', hint: 'One row per business day: what was sold, how it was paid, and the net income after tips.' },
+  { key: 'business-day', label: 'Business Day', hint: 'What is left each day after staff commission and expenses.' },
 ];
 
 // ---- dates ------------------------------------------------------------------------------------
@@ -106,12 +108,18 @@ export function ReportsPage({ tab }: { tab: Tab }) {
   const staffId = params.get('staff') || '';
   const isCommission = tab === 'commission';
   const isShifts = tab === 'shifts';
+  const isBusinessDay = tab === 'business-day';
   const shiftView = params.get('view') === 'closed' ? 'closed' : 'open';
   const cashierId = params.get('cashier') || '';
   const q = useQuery({
     queryKey: ['reports', 'sales', from, to, branchId],
     queryFn: () => api.get<Report>('/api/pos/reports/sales', { from, to, branchId }),
-    enabled: !isCommission && !isShifts,
+    enabled: !isCommission && !isShifts && !isBusinessDay,
+  });
+  const bq = useQuery({
+    queryKey: ['reports', 'business-day', from, to, branchId],
+    queryFn: () => api.get<BusinessDayReport>('/api/pos/reports/business-day', { from, to, branchId }),
+    enabled: isBusinessDay,
   });
   const sq = useQuery({
     queryKey: ['reports', 'shifts', shiftView, from, to, branchId, cashierId],
@@ -150,6 +158,15 @@ export function ReportsPage({ tab }: { tab: Tab }) {
       ], cq.data.rows.map((x) => ({ ...x, rate: rateText(x, money) })), `staff-commission-${from}${to !== from ? `-to-${to}` : ''}.xlsx`);
       return;
     }
+    if (isBusinessDay) {
+      if (!bq.data) return;
+      const rows = bq.data.days.map((d) => ({ ...d, date: dmy(d.date) }));
+      await exportRows([
+        { key: 'date', title: 'Date', width: 14 }, { key: 'bills', title: 'Bills' }, { key: 'sales', title: 'Sales' }, { key: 'commission', title: 'Staff commission', width: 18 },
+        { key: 'expenses', title: 'Expenses' }, { key: 'netProfit', title: 'Net profit' },
+      ], rows.length > 1 ? [...rows, { ...bq.data.totals, date: 'Total' }] : rows, `business-day-${from}${to !== from ? `-to-${to}` : ''}.xlsx`);
+      return;
+    }
     if (!r) return;
     const name = `${tab}-report-${from}${to !== from ? `-to-${to}` : ''}.xlsx`;
     const payCols: SheetColumn[] = r.paymentTypes.map((p) => ({ key: `pay_${p.id}`, title: p.name, width: 14 }));
@@ -184,7 +201,7 @@ export function ReportsPage({ tab }: { tab: Tab }) {
       <PageHeader
         title={info.label}
         description={info.hint}
-        actions={<Button variant="secondary" icon={<Download className="h-4 w-4" />} onClick={exportSheet} disabled={isShifts ? !sq.data?.shifts.length : isCommission ? !cq.data?.rows.length : !r || !r.totals.bills}>Export Excel</Button>}
+        actions={<Button variant="secondary" icon={<Download className="h-4 w-4" />} onClick={exportSheet} disabled={isShifts ? !sq.data?.shifts.length : isCommission ? !cq.data?.rows.length : isBusinessDay ? !bq.data?.days.length : !r || !r.totals.bills}>Export Excel</Button>}
       />
       <nav className="mb-4 flex gap-1 overflow-x-auto border-b border-slate-200">
         {TABS.map((t) => (
@@ -263,6 +280,8 @@ export function ReportsPage({ tab }: { tab: Tab }) {
         sq.isLoading ? <Spinner /> : sq.isError ? <ErrorState error={sq.error} onRetry={() => sq.refetch()} /> : sq.data && <ShiftsTab r={sq.data} money={money} />
       ) : isCommission ? (
         cq.isLoading ? <Spinner /> : cq.isError ? <ErrorState error={cq.error} onRetry={() => cq.refetch()} /> : cq.data && <CommissionTab r={cq.data} money={money} onInvoice={setInvoiceId} />
+      ) : isBusinessDay ? (
+        bq.isLoading ? <Spinner /> : bq.isError ? <ErrorState error={bq.error} onRetry={() => bq.refetch()} /> : bq.data && <BusinessDayTab r={bq.data} currency={me.tenant.currency} />
       ) : q.isLoading ? <Spinner /> : q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} /> : r && (
         <>
           {tab === 'daily' ? (
@@ -303,11 +322,11 @@ function Kpi({ label, value, hint }: { label: string; value: string; hint: strin
 
 // ---- tables -----------------------------------------------------------------------------------
 
-const th = 'whitespace-nowrap border-b border-slate-200 bg-slate-50 px-2.5 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-slate-600';
-const td = 'whitespace-nowrap border-b border-slate-100 px-2.5 py-2.5 tabular-nums';
-const num = 'text-right';
+export const th = 'whitespace-nowrap border-b border-slate-200 bg-slate-50 px-2.5 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-slate-600';
+export const td = 'whitespace-nowrap border-b border-slate-100 px-2.5 py-2.5 tabular-nums';
+export const num = 'text-right';
 
-function Table({ head, children, foot }: { head: ReactNode; children: ReactNode; foot?: ReactNode }) {
+export function Table({ head, children, foot }: { head: ReactNode; children: ReactNode; foot?: ReactNode }) {
   return (
     <div className="overflow-x-auto">
       <table className="w-full border-separate border-spacing-0 text-sm">

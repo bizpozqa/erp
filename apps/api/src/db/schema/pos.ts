@@ -3,7 +3,7 @@
  * and payment type are copied onto the sale so receipts never change when masters change.
  */
 import { sql } from 'drizzle-orm';
-import { date, foreignKey, index, integer, jsonb, numeric, pgTable, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { boolean, date, foreignKey, index, integer, jsonb, numeric, pgTable, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import type { LoyaltyReward } from '@biz/shared';
 import { createdAt, id } from './common';
 import { branches, catalogItems, paymentTypes, tenants, users } from './tenant';
@@ -173,6 +173,8 @@ export const cashBookEntries = pgTable('cash_book_entries', {
   paidTo: text('paid_to').notNull(),
   reason: text('reason').notNull(),
   amount: numeric('amount', { precision: 14, scale: 2 }).notNull(),
+  /** For 'reduce': a business expense that comes off the net profit (false = bank deposit, owner's cash…). */
+  isExpense: boolean('is_expense').notNull().default(true),
   createdBy: uuid('created_by'),
   createdByName: text('created_by_name'),
   createdAt: createdAt(),

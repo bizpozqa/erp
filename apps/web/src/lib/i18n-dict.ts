@@ -1035,6 +1035,22 @@ Object.assign(DICT, {
   "The reward is this bill's discount. Tap it again to take it off.": ['المكافأة هي خصم هذه الفاتورة. اضغط عليها مرة أخرى لإزالتها.', 'Ödül bu fişin indirimidir. Kaldırmak için tekrar dokunun.'],
   'Loyalty reward used': ['تم استخدام مكافأة الولاء', 'Sadakat ödülü kullanıldı'],
   'No payment': ['بدون دفع', 'Ödeme yok'],
+  'Business Day': ['يوم العمل', 'İş Günü'],
+  'What is left each day after staff commission and expenses.': ['ما يتبقى كل يوم بعد عمولة الموظفين والمصروفات.', 'Personel primi ve giderlerden sonra her gün kalan tutar.'],
+  'Expenses': ['المصروفات', 'Giderler'],
+  'Net profit': ['صافي الربح', 'Net kâr'],
+  'Sales are after discount and without tips, because tips belong to the staff. Tap a date to see its details.': ['المبيعات بعد الخصم وبدون الإكراميات، لأن الإكراميات للموظفين. اضغط على التاريخ لعرض التفاصيل.', 'Satışlar indirim sonrası ve bahşişsizdir, çünkü bahşişler personele aittir. Ayrıntılar için tarihe dokunun.'],
+  'No sales or expenses in these days': ['لا توجد مبيعات أو مصروفات في هذه الأيام', 'Bu günlerde satış veya gider yok'],
+  'No commission on this day.': ['لا توجد عمولة في هذا اليوم.', 'Bu gün prim yok.'],
+  'No expenses on this day.': ['لا توجد مصروفات في هذا اليوم.', 'Bu gün gider yok.'],
+  'Not counted in the profit': ['غير محسوب في الربح', 'Kâra dahil edilmeyenler'],
+  'Paid on top of the bill, for the staff': ['تُدفع فوق الفاتورة وهي للموظفين', 'Fişe ek ödenir, personele aittir'],
+  'Is this an expense?': ['هل هذا مصروف؟', 'Bu bir gider mi?'],
+  'Yes, an expense': ['نعم، مصروف', 'Evet, gider'],
+  'Not an expense': ['ليس مصروفًا', 'Gider değil'],
+  'Supplies, repairs, rent, salaries. It comes off the net profit.': ['مستلزمات، إصلاحات، إيجار، رواتب. يُخصم من صافي الربح.', 'Malzeme, onarım, kira, maaş. Net kârdan düşülür.'],
+  'Bank deposit, or cash taken by the owner. The net profit stays the same.': ['إيداع بنكي أو نقد أخذه المالك. لا يتغير صافي الربح.', 'Banka yatırma veya sahibinin aldığı nakit. Net kâr değişmez.'],
+  'Service sales': ['مبيعات الخدمات', 'Hizmet satışları'],
 } satisfies Record<string, [string, string]>);
 
 const NOUNS: Record<string, [string, string]> = {

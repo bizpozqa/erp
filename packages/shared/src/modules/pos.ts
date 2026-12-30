@@ -48,6 +48,7 @@ export const posModule: ModuleManifest = {
         { key: 'report-commission', label: 'Staff Commission Report', path: '/reports/commission', permission: POS.reports },
         { key: 'report-shifts', label: 'Shift Report', path: '/reports/shifts', permission: POS.reports },
         { key: 'report-daily', label: 'Daily Report', path: '/reports/daily', permission: POS.reports },
+        { key: 'report-business-day', label: 'Business Day', path: '/reports/business-day', permission: POS.reports },
       ],
     },
   ],
